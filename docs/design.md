@@ -182,6 +182,14 @@ A process's cgroup decides how it is counted:
 - Other `*.service` cgroups: the same, named after the service.
 - Anything else (the compositor's session scope): RSS per process name.
 
+Two kinds of unit take a better name than their own:
+
+- A Switchyard job, `switchyard-<task>-<run>-<phase>.service`, is its repo
+  and phase: `switchyard-exec_plos-origins_dbgh-42-build.service` is
+  "plos-origins build".
+- A scope an app made for its children inside its own `app-*.slice` (T3
+  Code's agents) takes the slice's name.
+
 Names merge case-insensitively, so Chrome's scope and stray `chrome`
 processes in the session scope are one line.
 

@@ -46,7 +46,17 @@ fn unescape(s: &str) -> String {
     out
 }
 
-fn title(s: &str) -> String {
+/// An app's name as the lists show it: title case, except a Switchyard job,
+/// which keeps its repo as written ("plos-origins build").
+pub(crate) fn display_name(name: &str, detail: &str) -> String {
+    if detail == "Switchyard" {
+        name.to_string()
+    } else {
+        title(name)
+    }
+}
+
+pub(crate) fn title(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
@@ -59,7 +69,7 @@ fn title(s: &str) -> String {
 pub fn app_name(unit: &str) -> String {
     let u = unescape(unit);
     let mut s = u.strip_prefix("app-").unwrap_or(&u);
-    for suffix in [".scope", ".service"] {
+    for suffix in [".scope", ".service", ".slice"] {
         s = s.strip_suffix(suffix).unwrap_or(s);
     }
     if let Some(i) = s.find('@') {
@@ -101,10 +111,50 @@ pub fn app_name(unit: &str) -> String {
     title(name)
 }
 
+/// A Switchyard job's unit, `switchyard-<task>-<run>-<phase>.service`, read
+/// as its repo and phase: `switchyard-exec_plos-origins_dbgh-42-build.service`
+/// is "plos-origins build". The task id has its dots turned into
+/// underscores, and a `yard exec` task starts with `exec`.
+pub fn switchyard_name(unit: &str) -> Option<String> {
+    let s = unit.strip_prefix("switchyard-")?.strip_suffix(".service")?;
+    let mut it = s.rsplitn(3, '-');
+    let (phase, run, task) = (it.next()?, it.next()?, it.next()?);
+    if phase.is_empty() || run.is_empty() || !run.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let task = task.strip_prefix("exec_").unwrap_or(task);
+    let repo = task.split('_').next().filter(|r| !r.is_empty())?;
+    Some(format!("{repo} {phase}"))
+}
+
 /// Decides how a process at this cgroup path is counted.
 pub fn classify(cgroup: &str) -> Group {
-    let leaf = cgroup.rsplit('/').next().unwrap_or("");
-    if leaf.starts_with("app-") && (leaf.ends_with(".scope") || leaf.ends_with(".service")) {
+    let mut parts = cgroup.rsplit('/');
+    let leaf = parts.next().unwrap_or("");
+    let parent = parts.next().unwrap_or("");
+    let unit = leaf.ends_with(".scope") || leaf.ends_with(".service");
+    if let Some(name) = switchyard_name(leaf) {
+        return Group::Cgroup {
+            path: cgroup.into(),
+            name: Some(name),
+            detail: "Switchyard",
+        };
+    }
+    // A scope an app made for its own children (T3 Code's agents) takes the
+    // app's slice's name.
+    if unit
+        && !leaf.starts_with("app-")
+        && !leaf.starts_with("run-")
+        && parent.starts_with("app-")
+        && parent.ends_with(".slice")
+    {
+        return Group::Cgroup {
+            path: cgroup.into(),
+            name: Some(app_name(parent)),
+            detail: "app",
+        };
+    }
+    if leaf.starts_with("app-") && unit {
         return Group::Cgroup {
             path: cgroup.into(),
             name: Some(app_name(leaf)),
@@ -235,7 +285,7 @@ pub fn sample(limit: usize) -> Vec<AppUsage> {
         let Some((mem, cap)) = cgroup_mem(&path) else {
             continue;
         };
-        let name = title(&name.unwrap_or_else(|| "unknown".into()));
+        let name = display_name(&name.unwrap_or_else(|| "unknown".into()), detail);
         let e = merged
             .entry(name.to_lowercase())
             .or_insert_with(|| AppUsage {
@@ -311,5 +361,42 @@ mod tests {
             Group::Process
         );
         assert_eq!(classify(&format!("{base}/init.scope")), Group::Process);
+    }
+
+    #[test]
+    fn names_switchyard_jobs_and_app_slices() {
+        let base = "/user.slice/user-1000.slice/user@1000.service";
+        // Real units from a desktop running Switchyard and T3 Code.
+        match classify(&format!(
+            "{base}/app.slice/switchyard-exec_plos-origins_plos-origins-dbgh-95987687109933018-build.service"
+        )) {
+            Group::Cgroup { name, detail, .. } => assert_eq!(
+                (name.as_deref(), detail),
+                (Some("plos-origins build"), "Switchyard")
+            ),
+            g => panic!("{g:?}"),
+        }
+        assert_eq!(
+            switchyard_name("switchyard-exec_wt_run-sh-95987687109933025-build.service").as_deref(),
+            Some("wt build")
+        );
+        assert_eq!(
+            switchyard_name("switchyard-roundhouse_test-12-run.service").as_deref(),
+            Some("roundhouse run")
+        );
+        // Switchyard's own services are plain services.
+        assert_eq!(switchyard_name("switchyard-board.service"), None);
+        match classify(&format!("{base}/app.slice/switchyard.service")) {
+            Group::Cgroup { name, .. } => assert_eq!(name.as_deref(), Some("switchyard")),
+            g => panic!("{g:?}"),
+        }
+        match classify(
+            "/app-t3code-agents.slice/app-t3code-agents-54b24544d744.slice/t3code-claude-557cce02.scope",
+        ) {
+            Group::Cgroup { name, detail, .. } => {
+                assert_eq!((name.as_deref(), detail), (Some("T3code-agents"), "app"))
+            }
+            g => panic!("{g:?}"),
+        }
     }
 }
