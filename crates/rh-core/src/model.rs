@@ -30,6 +30,10 @@ pub struct Snapshot {
     /// drawer is open.
     #[serde(default)]
     pub net_apps: Vec<NetApp>,
+    /// CPU by app, busiest first by its smoothed load. Filled while the
+    /// drawer is open, and while the CPU is hot enough to light the lamp.
+    #[serde(default)]
+    pub cpu_apps: Vec<CpuApp>,
     /// Unix seconds when the sample was taken.
     pub now: f64,
 }
@@ -195,6 +199,118 @@ pub struct Cpu {
     pub throttling: bool,
     /// Recent usage, oldest first.
     pub history: Vec<f32>,
+    /// Each physical core and the load on its threads since the last
+    /// sample, in core order.
+    #[serde(default)]
+    pub cores: Vec<Core>,
+}
+
+/// One physical core.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Core {
+    pub threads: Vec<ThreadLoad>,
+    /// The desktop's apps may not run here: the user manager's cpuset
+    /// leaves the core out (kept for the compositor).
+    #[serde(default)]
+    pub fenced: bool,
+}
+
+/// One hardware thread's load since the last sample.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct ThreadLoad {
+    /// Its number (`cpuN` in `/proc/stat`).
+    pub cpu: usize,
+    /// Percent busy.
+    pub busy: f32,
+    /// Percent busy with work at nice: part of `busy`.
+    pub nice: f32,
+}
+
+/// One app's CPU, counted from its cgroup.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct CpuApp {
+    /// Named as memory by app names it.
+    pub name: String,
+    /// What kind of group it is: "app", "service", "scope", "Switchyard",
+    /// "process" (grouped by name in a shared scope).
+    pub detail: String,
+    /// Cores busy since the last sample: 2.0 is two threads flat out.
+    pub cores: f32,
+    /// Cores busy, smoothed over a few seconds. The list is ordered by it,
+    /// so it does not reshuffle every second.
+    pub recent: f32,
+    /// It runs at idle weight or nice, so it only gets cycles nobody else
+    /// wants.
+    pub yields: bool,
+    /// The cores its cgroup may use (`cpu.max`), when capped.
+    pub cap: Option<f32>,
+    /// The cap held it back since the last sample.
+    pub capped: bool,
+    /// Percent of the last 10 s its tasks waited for a CPU, when that is
+    /// worth saying.
+    pub waiting: Option<f32>,
+    pub procs: usize,
+    /// Its busiest commands, while it is busy and they say more than its
+    /// name (a terminal running `rustc`).
+    #[serde(default)]
+    pub commands: Vec<Command>,
+    /// Its cgroup went away in the last ten seconds: a shadow, kept so the
+    /// list does not jump.
+    #[serde(default)]
+    pub gone: bool,
+}
+
+/// A command inside an app, and how many of its processes were busy.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Command {
+    pub name: String,
+    pub procs: usize,
+}
+
+impl CpuApp {
+    /// What the app is doing, for the line under its name: its commands or
+    /// kind, then whatever is holding it back. "app · rustc ×14, cargo ·
+    /// waiting 18%".
+    pub fn describe(&self) -> String {
+        if self.gone {
+            return "ended".into();
+        }
+        let mut parts = vec![if self.commands.is_empty() {
+            self.detail.clone()
+        } else {
+            self.commands
+                .iter()
+                .map(|c| {
+                    if c.procs > 1 {
+                        format!("{} ×{}", c.name, c.procs)
+                    } else {
+                        c.name.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }];
+        if self.yields {
+            parts.push("yields".into());
+        }
+        if let (true, Some(cap)) = (self.capped, self.cap) {
+            parts.push(format!("capped at {}", cores_text(cap)));
+        }
+        if let Some(w) = self.waiting {
+            parts.push(format!("waiting {w:.0}%"));
+        }
+        parts.retain(|p| !p.is_empty());
+        parts.join(" · ")
+    }
+}
+
+/// Cores, as few digits as say it: "11.7", "0.88", "0.04".
+pub fn cores_text(cores: f32) -> String {
+    if cores >= 1.0 {
+        format!("{cores:.1}")
+    } else {
+        format!("{cores:.2}")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

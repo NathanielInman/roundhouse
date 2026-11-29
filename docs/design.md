@@ -79,7 +79,7 @@ at once, so the drawer never opens on old data for long.
 
 | Data | Source | When |
 |---|---|---|
-| CPU usage | `/proc/stat` deltas | every sample |
+| CPU usage | `/proc/stat` deltas, the total and each `cpuN` line (busy and nice per thread), grouped into cores by `topology/thread_siblings_list`; cores outside `cpuset.cpus.effective` of `user@UID.service` are fenced (kept for the compositor) | every sample |
 | CPU model, clock | `/proc/cpuinfo` | first sample, then while open |
 | Temperatures | `/sys/class/hwmon`: `k10temp`/`zenpower` Tctl, `coretemp` package, `nvme`/`drivetemp` Composite mapped to block devices, `amdgpu` edge mapped to PCI devices; each with its limit (see the lamp) | every sample |
 | Memory, swap | `/proc/meminfo` | every sample |
@@ -94,6 +94,7 @@ at once, so the drawer never opens on old data for long.
 | Public IP | a STUN binding request (RFC 5389) to each `network.stun` server over IPv4 from one socket, and to the first over IPv6, on a helper thread; the reply must carry our random transaction ID. Two servers seeing the same port means the NAT keeps one mapping per socket. Opt-in with `network.public_ip`. The drawer shows it only on the Network tab, as "hidden" until "Show public IP" is clicked, and hides it again after 15 s or when the drawer closes, so a screenshot or a shared screen does not give it away; `rh status` needs `--show-ip` (`--json` always carries it) | while open, at most once a minute |
 | Storage | `/proc/self/mountinfo` and `statvfs` | while open, else every 30 s |
 | Memory by app | `/proc/*/cgroup` and cgroup v2 files | while open only |
+| CPU by app | the same walk; each cgroup's `cpu.stat`, `cpu.weight`, `cpu.idle`, `cpu.max` and `cpu.pressure`; `/proc/<pid>/stat` for commands and for processes in a shared scope | while open, and while the CPU is within 3°C of its heads-up line |
 | Network by app | netlink `NETLINK_SOCK_DIAG` dumps (what `ss` reads, no privilege needed): TCP connections with `tcp_info`, connected UDP sockets; socket inodes to processes through `/proc/*/fd`, every 5 s or within 1 s while a busy socket has no known owner | while open only |
 | Ports | `/proc/net/{tcp,tcp6}` listeners and `/proc/net/{udp,udp6}` bound service sockets (below 32768, no peer); socket inodes matched to `/proc/*/fd` for the process, `/proc/<pid>/cwd` for its directory; exposure from the bound address (`0.0.0.0`/`::` every interface, loopback, or one address); IPv4 and IPv6 fold together | while open, every 5 s, sharing the owner walk with network by app |
 | Audio streams | `/proc/asound/cards`, `card*/pcm*/sub*/status` and `hw_params` (running streams, rate, format, owner); `seq/clients` (MIDI devices) | every sample |
@@ -192,6 +193,42 @@ Two kinds of unit take a better name than their own:
 
 Names merge case-insensitively, so Chrome's scope and stray `chrome`
 processes in the session scope are one line.
+
+### CPU by app
+
+The question is the Machine tab's: why is it slow? A percentage says how
+busy the CPU is, not who is using it or whether that work gets in your way,
+so the CPU tile names the apps behind its number the way the network tile
+does.
+
+- **Who.** The walk that counts memory by app reads each process's cgroup
+  and `/proc/<pid>/stat`. An app's cores are the change in its cgroup's
+  `usage_usec` over the time between samples; the counter keeps the time
+  of children that already exited, so a build that starts and reaps
+  compilers between two samples still adds up. Processes in a shared scope
+  count their `utime + stime` and group by name; kernel threads (the root
+  cgroup) are "Kernel". Names follow memory by app, so an app is the same
+  line in every list.
+- **Does it step aside.** A cgroup at idle weight (`cpu.weight` 1 or
+  `cpu.idle` 1, which `lowprio` and Switchyard set) or whose time went
+  mostly to processes at nice 10 and up only gets cycles nobody else
+  wants. It "yields": real use that costs you nothing.
+- **Is it held back.** `cpu.max` gives a cap in cores; `nr_throttled`
+  rising since the last sample means the cap held it back ("capped at 8").
+- **Is anyone waiting.** A cgroup's own `cpu.pressure` some avg10 at 5% or
+  more is "waiting 18%": that app is stuck in the queue.
+- **What inside it.** An app using half a core or more names its two
+  busiest commands by the processes that ran ("rustc ×14, cargo"), unless
+  the only busy one is the app itself. A terminal is a different app every
+  hour; its commands say which.
+
+Apps are counted in cores ("11.7" of 16), the machine in percent: a
+pegged thread reads "1.0", never "6%", and the tile's number, its
+sparkline and the bar's `pin = "cpu"` stay on one scale. The list follows
+the network apps' rules: ordered by load smoothed with a 5 s time
+constant, an app whose cgroup went away stays 10 s as a dimmed "ended"
+shadow, and apps under 0.005 cores are left out. Samples more than 6 s
+apart start the counts over. `rh status` lists the three busiest.
 
 ## The lamp
 

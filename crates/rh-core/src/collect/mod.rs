@@ -8,6 +8,7 @@
 pub mod apps;
 pub mod audio;
 pub mod conns;
+pub mod cpu;
 pub mod gpu;
 pub mod hwmon;
 pub mod net;
@@ -69,6 +70,8 @@ pub struct Collector {
     ports_at: Option<Instant>,
     conns: conns::Tracker,
     net_apps: Vec<crate::model::NetApp>,
+    cores: cpu::CoreReader,
+    cpu_apps: cpu::Tracker,
     /// When each recent sample was taken.
     times: VecDeque<f64>,
     /// Intel's package throttle count on the last sample.
@@ -103,6 +106,8 @@ impl Collector {
             ports_at: None,
             conns: conns::Tracker::default(),
             net_apps: vec![],
+            cores: cpu::CoreReader::default(),
+            cpu_apps: cpu::Tracker::default(),
             throttle_count: None,
             pipewire: pipewire::Watcher::default(),
             path: path::Prober::default(),
@@ -127,13 +132,15 @@ impl Collector {
 
         // CPU
         let mut usage = 0.0;
-        if let Some(cur) = read("/proc/stat").and_then(|t| procfs::parse_stat(&t)) {
+        let stat = read("/proc/stat").unwrap_or_default();
+        if let Some(cur) = procfs::parse_stat(&stat) {
             if let Some(prev) = self.prev_cpu {
                 usage = procfs::usage(prev, cur);
                 push_hist(&mut self.cpu_hist, usage);
             }
             self.prev_cpu = Some(cur);
         }
+        let cores = self.cores.sample(&stat);
         if self.cpu_model.is_none() || deep {
             if let Some(info) = read("/proc/cpuinfo") {
                 let (model, threads, mhz) = procfs::cpu_info(&info);
@@ -160,7 +167,13 @@ impl Collector {
             mhz: self.mhz,
             throttling,
             history: self.cpu_hist.iter().copied().collect(),
+            cores,
         };
+        // A CPU near its heads-up line has the lamp ask who is heating it,
+        // so CPU by app runs then too, drawer or not.
+        let hot = cpu
+            .temp
+            .is_some_and(|t| t >= cfg.lamp.cpu_temp(cpu.temp_limit).warn - 3.0);
 
         // Memory
         let mi = read("/proc/meminfo")
@@ -210,8 +223,15 @@ impl Collector {
             self.disks = self.storage.sample(&cfg.storage.hide, &temps.drives);
             self.disks_at = Some(Instant::now());
         }
+        // One walk over /proc serves memory and CPU by app.
+        let procs = if deep || hot { apps::walk() } else { vec![] };
+        let cpu_apps = if deep || hot {
+            self.cpu_apps.sample(&procs)
+        } else {
+            vec![]
+        };
         if deep {
-            self.apps = apps::sample(8);
+            self.apps = apps::sample(&procs, 8);
             // The socket list is cheap; walking every process's sockets to
             // find their owners is not, so the tracker does that only every
             // few seconds (sooner while a new connection is busy), and the
@@ -254,6 +274,7 @@ impl Collector {
             audio,
             ports: if deep { self.ports.clone() } else { vec![] },
             net_apps: if deep { self.net_apps.clone() } else { vec![] },
+            cpu_apps,
             now,
             ..Default::default()
         }

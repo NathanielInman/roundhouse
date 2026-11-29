@@ -225,30 +225,46 @@ fn page_size() -> u64 {
     4096
 }
 
-/// The `limit` largest apps by memory, ignoring anything under 16 MB.
-pub fn sample(limit: usize) -> Vec<AppUsage> {
+/// One process and the cgroup it runs in (`/proc/<pid>/cgroup`, the v2
+/// line). Memory and CPU by app both start from this one walk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proc {
+    pub pid: u32,
+    pub cgroup: String,
+}
+
+/// Every process we can see, by pid.
+pub fn walk() -> Vec<Proc> {
     let Ok(rd) = std::fs::read_dir("/proc") else {
         return vec![];
     };
-    let page = page_size();
-    // cgroup path -> (name, detail, procs)
-    let mut cgroups: HashMap<String, (Option<String>, &'static str, usize)> = HashMap::new();
-    // process name -> (rss, procs)
-    let mut by_name: HashMap<String, (u64, usize)> = HashMap::new();
     let mut pids: Vec<u32> = rd
         .flatten()
         .filter_map(|e| e.file_name().to_string_lossy().parse().ok())
         .collect();
     pids.sort_unstable();
-    for pid in pids {
-        let base = Path::new("/proc").join(pid.to_string());
-        let Some(cg) = read(base.join("cgroup")) else {
-            continue;
-        };
-        let Some(path) = cg.lines().find_map(|l| l.strip_prefix("0::")) else {
-            continue;
-        };
-        match classify(path.trim()) {
+    pids.into_iter()
+        .filter_map(|pid| {
+            let cg = read(Path::new("/proc").join(pid.to_string()).join("cgroup"))?;
+            let path = cg.lines().find_map(|l| l.strip_prefix("0::"))?;
+            Some(Proc {
+                pid,
+                cgroup: path.trim().to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The `limit` largest apps by memory, ignoring anything under 16 MB.
+pub fn sample(procs: &[Proc], limit: usize) -> Vec<AppUsage> {
+    let page = page_size();
+    // cgroup path -> (name, detail, procs)
+    let mut cgroups: HashMap<String, (Option<String>, &'static str, usize)> = HashMap::new();
+    // process name -> (rss, procs)
+    let mut by_name: HashMap<String, (u64, usize)> = HashMap::new();
+    for p in procs {
+        let base = Path::new("/proc").join(p.pid.to_string());
+        match classify(&p.cgroup) {
             Group::Cgroup { path, name, detail } => {
                 let e = cgroups.entry(path).or_insert((None, detail, 0));
                 e.2 += 1;

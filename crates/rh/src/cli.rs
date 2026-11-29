@@ -675,6 +675,18 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
             );
         }
     }
+    let busy: Vec<_> = s.cpu_apps.iter().filter(|a| !a.gone).take(3).collect();
+    if !busy.is_empty() {
+        println!("cpu by app (cores of {})", m.cpu.threads.max(1));
+        for a in busy {
+            println!(
+                "    {:<24}{:>8}  {}",
+                a.name,
+                rh_core::model::cores_text(a.recent),
+                a.describe()
+            );
+        }
+    }
     if !s.apps.is_empty() {
         println!("apps");
         for a in s.apps.iter().take(6) {
