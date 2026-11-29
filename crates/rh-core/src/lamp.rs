@@ -88,6 +88,20 @@ impl Rules<'_> {
     }
 }
 
+/// Who is heating the CPU, when one app does most of the work: " · mostly
+/// plos-origins build, which yields". The key stays `cpu.temp`, so history
+/// sees no new event when the name changes.
+fn heat_source(s: &Snapshot) -> Option<String> {
+    let live: Vec<_> = s.cpu_apps.iter().filter(|a| !a.gone).collect();
+    let top = live.first()?;
+    let all: f32 = live.iter().map(|a| a.recent).sum();
+    if top.recent < 0.5 || top.recent * 2.0 < all {
+        return None;
+    }
+    let yields = if top.yields { ", which yields" } else { "" };
+    Some(format!(" · mostly {}{yields}", top.name))
+}
+
 fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw> {
     let mut r = Rules { out: vec![], prev };
     let m = &s.machine;
@@ -132,6 +146,11 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             temp,
             t.cpu_temp(m.cpu.temp_limit),
         );
+        if let (Some(raw), Some(why)) = (r.out.last_mut(), heat_source(s)) {
+            if raw.reason.key == "cpu.temp" {
+                raw.reason.text.push_str(&why);
+            }
+        }
     }
     if m.cpu.throttling {
         r.push(
@@ -537,6 +556,37 @@ mod tests {
         let lamp = evaluate(&Snapshot::default(), &LampConfig::default());
         assert_eq!(lamp.level, Level::Calm);
         assert!(lamp.reasons.is_empty());
+    }
+
+    #[test]
+    fn a_hot_cpu_names_who_is_heating_it() {
+        let mut s = Snapshot::default();
+        s.machine.cpu.temp = Some(93.0);
+        s.machine.cpu.temp_limit = Some(95.0);
+        let app = |name: &str, recent: f32, yields: bool| crate::model::CpuApp {
+            name: name.into(),
+            recent,
+            yields,
+            ..Default::default()
+        };
+        s.cpu_apps = vec![
+            app("plos-origins build", 11.7, true),
+            app("Waybar", 0.1, false),
+        ];
+        let lamp = evaluate(&s, &LampConfig::default());
+        assert_eq!(
+            lamp.reasons[0].text,
+            "CPU is at 93°C (limit 95°C) · mostly plos-origins build, which yields"
+        );
+        assert_eq!(lamp.reasons[0].key, "cpu.temp");
+        // No one app does most of it: the reason stays bare.
+        s.cpu_apps = vec![
+            app("Kitty", 3.0, false),
+            app("Chrome", 2.5, false),
+            app("Godot", 2.0, false),
+        ];
+        let lamp = evaluate(&s, &LampConfig::default());
+        assert_eq!(lamp.reasons[0].text, "CPU is at 93°C (limit 95°C)");
     }
 
     #[test]

@@ -295,6 +295,13 @@ Heads-up is 10°C under the limit and act is the limit. A value outside
 part that reports nothing gets the old fixed thresholds: CPU 85/95, GPU
 83/90, drive 65/75. A `[lamp]` key the user sets wins over all of this.
 
+When one app does most of the CPU's work (half a core or more, and at
+least half of what every app uses), the CPU temperature reason names it:
+"CPU is at 93°C (limit 95°C) · mostly plos-origins build, which yields".
+CPU by app runs while the CPU is within 3°C of its heads-up line for this,
+drawer or not. The key stays `cpu.temp`, so history sees no new event when
+the name changes.
+
 Every client shows a temperature against its act line ("58 / 95°C"), the
 drawer colors it green, amber or red by where it sits, and a lamp reason
 names the limit ("CPU is at 87°C (limit 95°C)"), so the number
