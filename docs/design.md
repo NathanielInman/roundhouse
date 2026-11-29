@@ -230,6 +230,13 @@ constant, an app whose cgroup went away stays 10 s as a dimmed "ended"
 shadow, and apps under 0.005 cores are left out. Samples more than 6 s
 apart start the counts over. `rh status` lists the three busiest.
 
+The CPU tile shows each core as a pair of bars, one per thread: solid for
+work at normal priority, hatched for work at nice, and underlined for a
+core the desktop's apps are fenced off. One tall bar among flat ones is a
+single-threaded job that more cores will not speed up. Under the bars, one
+line names the three busiest apps ("Nothing is busy" otherwise), and the
+CPU by app card, above memory by app, lists five with what each is doing.
+
 ## The lamp
 
 `rh_core::lamp::evaluate` turns a snapshot into a level and a list of

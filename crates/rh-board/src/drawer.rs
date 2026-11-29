@@ -2,7 +2,7 @@
 
 use crate::anim::{Motion, Spring};
 use crate::stage::Stage;
-use crate::widgets::{label, RowData, Rows, Tile};
+use crate::widgets::{label, Cores, RowData, Rows, Tile};
 use bar_anchor::Anchor;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -48,6 +48,14 @@ struct MachinePage {
     apps_card: gtk::Box,
     /// The busiest apps on the network, on one line under its tile.
     talkers: gtk::Label,
+    /// Load on each core, under the CPU sparkline.
+    cores: Cores,
+    /// The busiest apps on the CPU, on one line under its tile.
+    cpu_line: gtk::Label,
+    cpu_apps: Rows,
+    cpu_card: gtk::Box,
+    /// "CORES · OF 16".
+    cpu_aside: gtk::Label,
     audio: Rows,
     audio_card: gtk::Box,
 }
@@ -135,6 +143,65 @@ fn card(title: &str, aside: &str) -> gtk::Box {
     b.append(&top);
     b
 }
+
+/// A card's aside label, to change it after the card is built.
+fn card_aside(card: &gtk::Box) -> Option<gtk::Label> {
+    card.first_child()?
+        .last_child()?
+        .downcast::<gtk::Label>()
+        .ok()
+}
+
+/// Apps worth a mention on the CPU tile's line, in cores.
+const CPU_BUSY: f32 = 0.05;
+
+/// The busiest apps on the CPU on one line, for under its tile:
+/// "plos-origins build 11.7 yields · T3code-agents 0.88". Smoothed, so it
+/// reads steadily.
+fn cpu_line_text(apps: &[rh_core::model::CpuApp]) -> String {
+    let busy: Vec<String> = apps
+        .iter()
+        .filter(|a| !a.gone && a.recent >= CPU_BUSY)
+        .take(3)
+        .map(|a| {
+            let y = if a.yields { " yields" } else { "" };
+            format!("{} {}{y}", a.name, rh_core::model::cores_text(a.recent))
+        })
+        .collect();
+    if busy.is_empty() {
+        "Nothing is busy".into()
+    } else {
+        busy.join(" · ")
+    }
+}
+
+/// Rows for the CPU by app card: cores against every thread, hatched for
+/// work that yields, amber for work that waits or hits its cap.
+fn cpu_rows(apps: &[rh_core::model::CpuApp], threads: usize) -> Vec<RowData> {
+    apps.iter()
+        .take(CPU_APPS_SHOWN)
+        .map(|a| RowData {
+            name: a.name.clone(),
+            detail: a.describe(),
+            right: rh_core::model::cores_text(a.recent),
+            meter: Some(a.recent as f64 / threads.max(1) as f64),
+            meter_class: if a.gone {
+                ""
+            } else if a.waiting.is_some() || a.capped {
+                "heads-up"
+            } else if a.yields {
+                "yield"
+            } else {
+                ""
+            },
+            dim: a.gone,
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// Apps on the CPU by app card. A fixed count, so the card holds its height.
+const CPU_APPS_SHOWN: usize = 5;
 
 fn level_class(pct: f32, warn: f32, act: f32) -> &'static str {
     if pct >= act {
@@ -565,6 +632,13 @@ impl Drawer {
             Tile::new("PRESSURE"),
         );
         let net = Tile::new("NETWORK");
+        // Under the CPU sparkline: each core, then who is using them.
+        let cores = Cores::new();
+        cpu.root.append(&cores.area);
+        let cpu_line = label(" ", &["talkers", "num"]);
+        cpu_line.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        cpu_line.set_tooltip_text(Some("By cgroup, in cores; the card below has the rest"));
+        cpu.root.append(&cpu_line);
         psi.spark.area.set_visible(false);
         let grid = gtk::Grid::new();
         grid.set_column_spacing(8);
@@ -584,6 +658,11 @@ impl Drawer {
         let s = Spring::new(&net.root, Motion::TILE);
         grid.attach(&s, 0, 2, 2, 1);
         tiles.push(s);
+        let cpu_card = card("CPU BY APP", "CORES");
+        let cpu_aside = card_aside(&cpu_card).unwrap_or_else(|| label("", &[]));
+        let cpu_apps = Rows::new();
+        cpu_card.append(&cpu_apps.root);
+        cpu_card.set_visible(false);
         let apps_card = card("MEMORY BY APP", "NOT BY PID");
         let apps = Rows::new();
         apps_card.append(&apps.root);
@@ -599,6 +678,7 @@ impl Drawer {
         mroot.append(&grid);
         mroot.append(&fans);
         mroot.append(&audio_card);
+        mroot.append(&cpu_card);
         mroot.append(&apps_card);
         let machine = MachinePage {
             root: mroot,
@@ -616,6 +696,11 @@ impl Drawer {
             apps,
             apps_card,
             talkers,
+            cores,
+            cpu_line,
+            cpu_apps,
+            cpu_card,
+            cpu_aside,
             audio,
             audio_card,
         };
@@ -1068,6 +1153,22 @@ impl Drawer {
             None => "%".into(),
         });
         p.cpu.spark.set(&m.cpu.history, &m.times, 100.0);
+        p.cores.area.set_visible(!m.cpu.cores.is_empty());
+        p.cores.set(&m.cpu.cores);
+        // Empty only on the first sample after opening: hold the line's
+        // place rather than claim nothing is busy.
+        let line = if s.cpu_apps.is_empty() {
+            " ".to_string()
+        } else {
+            cpu_line_text(&s.cpu_apps)
+        };
+        if p.cpu_line.label() != line.as_str() {
+            p.cpu_line.set_label(&line);
+        }
+        p.cpu_card.set_visible(!s.cpu_apps.is_empty());
+        p.cpu_aside
+            .set_label(&format!("CORES · OF {}", m.cpu.threads.max(1)));
+        p.cpu_apps.set(&cpu_rows(&s.cpu_apps, m.cpu.threads));
 
         match m.gpus.first() {
             Some(g) => {

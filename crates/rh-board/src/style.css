@@ -109,6 +109,7 @@ window.roundhouse * { font-family: inherit; }
 .t-val { font-size: 20px; font-weight: bold; }
 .t-unit { color: @rh_dim; font-size: 11px; }
 .spark { color: @rh_accent; }
+.cores { color: @rh_accent; margin-top: 4px; }
 
 /* ---- rows ---- */
 .row { padding: 4px 0; }
@@ -136,6 +137,11 @@ progressbar.meter > trough > progress {
 progressbar.meter.calm > trough > progress { background: @rh_calm; }
 progressbar.meter.heads-up > trough > progress { background: @rh_heads_up; }
 progressbar.meter.act > trough > progress { background: @rh_act; }
+/* Work at idle weight or nice: real use that steps aside for you. */
+progressbar.meter.yield > trough > progress {
+  background-color: alpha(@rh_accent, 0.3);
+  background-image: repeating-linear-gradient(135deg, @rh_accent 0px, @rh_accent 2px, transparent 2px, transparent 4px);
+}
 
 .line-button {
   background: @rh_tile;

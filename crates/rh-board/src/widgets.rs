@@ -102,6 +102,109 @@ impl Spark {
     }
 }
 
+/// Load on each core: a pair of thin bars per physical core, one per
+/// thread, in the widget's CSS `color`. Work at normal priority is solid;
+/// work at nice (which yields) is hatched. A core the desktop's apps are
+/// fenced off is underlined.
+#[derive(Clone)]
+pub struct Cores {
+    pub area: gtk::DrawingArea,
+    data: Rc<RefCell<Vec<rh_core::model::Core>>>,
+}
+
+impl Cores {
+    pub fn new() -> Cores {
+        let area = gtk::DrawingArea::new();
+        area.set_content_height(14);
+        area.set_hexpand(true);
+        area.add_css_class("cores");
+        let data: Rc<RefCell<Vec<rh_core::model::Core>>> = Rc::new(RefCell::new(vec![]));
+        let d = data.clone();
+        area.set_draw_func(move |a, cr, w, h| {
+            let cores = &*d.borrow();
+            if cores.is_empty() {
+                return;
+            }
+            let c = a.color();
+            let (r, g, b) = (c.red() as f64, c.green() as f64, c.blue() as f64);
+            let (w, h) = (w as f64, h as f64);
+            let bar_h = h - 3.0;
+            let gap = 4.0;
+            let n = cores.len() as f64;
+            let core_w = ((w - gap * (n - 1.0)) / n).max(1.0);
+            for (i, core) in cores.iter().enumerate() {
+                let x0 = i as f64 * (core_w + gap);
+                let k = core.threads.len().max(1) as f64;
+                let tw = ((core_w - (k - 1.0)) / k).max(1.0);
+                for (j, t) in core.threads.iter().enumerate() {
+                    let x = x0 + j as f64 * (tw + 1.0);
+                    // The empty track.
+                    cr.set_source_rgba(r, g, b, 0.12);
+                    cr.rectangle(x, 0.0, tw, bar_h);
+                    let _ = cr.fill();
+                    let busy = (t.busy as f64 / 100.0).clamp(0.0, 1.0) * bar_h;
+                    let nice = (t.nice as f64 / 100.0).clamp(0.0, 1.0) * bar_h;
+                    let nice = nice.min(busy);
+                    // Nice work at the bottom, hatched.
+                    if nice > 0.0 {
+                        let y = bar_h - nice;
+                        cr.save().ok();
+                        cr.rectangle(x, y, tw, nice);
+                        cr.clip();
+                        cr.set_source_rgba(r, g, b, 0.3);
+                        cr.paint().ok();
+                        cr.set_source_rgba(r, g, b, 0.95);
+                        cr.set_line_width(1.0);
+                        let mut s = y - tw;
+                        while s < bar_h {
+                            cr.move_to(x, s + tw);
+                            cr.line_to(x + tw, s);
+                            s += 3.0;
+                        }
+                        let _ = cr.stroke();
+                        cr.restore().ok();
+                    }
+                    // Normal work above it, solid.
+                    if busy > nice {
+                        cr.set_source_rgba(r, g, b, 1.0);
+                        cr.rectangle(x, bar_h - busy, tw, busy - nice);
+                        let _ = cr.fill();
+                    }
+                }
+                if core.fenced {
+                    cr.set_source_rgba(r, g, b, 0.55);
+                    cr.rectangle(x0, h - 1.5, core_w, 1.5);
+                    let _ = cr.fill();
+                }
+            }
+        });
+        Cores { area, data }
+    }
+
+    pub fn set(&self, cores: &[rh_core::model::Core]) {
+        if *self.data.borrow() != cores {
+            *self.data.borrow_mut() = cores.to_vec();
+            self.area.queue_draw();
+        }
+        let fenced: Vec<String> = cores
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.fenced)
+            .map(|(i, _)| i.to_string())
+            .collect();
+        let mut tip = "Each pair is one core, a bar per thread. Hatched: work at nice or idle weight, which yields to everything else.".to_string();
+        if !fenced.is_empty() {
+            tip.push_str(&format!(
+                " Underlined: core {} is outside the desktop apps' cpuset, kept for the session.",
+                fenced.join(", ")
+            ));
+        }
+        if self.area.tooltip_text().as_deref() != Some(tip.as_str()) {
+            self.area.set_tooltip_text(Some(&tip));
+        }
+    }
+}
+
 /// A metric tile: label and aside on top, a big number, and a sparkline.
 pub struct Tile {
     pub root: gtk::Box,
@@ -158,6 +261,8 @@ pub struct RowData {
     pub right_class: &'static str,
     /// Meter fill 0..1; `None` hides the meter.
     pub meter: Option<f64>,
+    /// "", "calm", "heads-up", "act", or "yield" (hatched: work that steps
+    /// aside).
     pub meter_class: &'static str,
     /// A group heading (a disk above its filesystems).
     pub head: bool,
@@ -230,7 +335,7 @@ impl Row {
             Some(f) => {
                 self.meter.set_visible(true);
                 self.meter.set_fraction(f.clamp(0.0, 1.0));
-                for c in ["calm", "heads-up", "act"] {
+                for c in ["calm", "heads-up", "act", "yield"] {
                     self.meter.remove_css_class(c);
                 }
                 if !d.meter_class.is_empty() {
