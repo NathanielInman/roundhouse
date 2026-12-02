@@ -21,6 +21,8 @@ use std::collections::HashMap;
 /// How far under a line a value must fall before the level it raised clears.
 const TEMP_MARGIN: f32 = 3.0;
 const DISK_MARGIN: f32 = 1.0;
+/// How far past `disk_ample_gb` (GiB) free space must grow to clear.
+const AMPLE_MARGIN: f32 = 5.0;
 const PRESSURE_MARGIN: f32 = 2.0;
 const FREE_MARGIN: f32 = 1.0;
 
@@ -120,7 +122,13 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             let pct = fs.used_pct();
             let mount = fs.mounts.first().map(String::as_str).unwrap_or(&fs.source);
             let key = format!("fs:{mount}");
-            let level = classify(pct, t.disk_warn, t.disk_act, prev(&key), DISK_MARGIN);
+            let was = prev(&key);
+            let mut level = classify(pct, t.disk_warn, t.disk_act, was, DISK_MARGIN);
+            let free = fs.avail as f32 / (1u64 << 30) as f32;
+            let margin = if was > Level::Calm { AMPLE_MARGIN } else { 0.0 };
+            if level == Level::HeadsUp && free >= t.disk_ample_gb + margin {
+                level = Level::Calm;
+            }
             r.push(
                 key,
                 level,
@@ -660,6 +668,25 @@ pub(crate) mod tests {
         assert_eq!(lamp.reasons[0].text, "/data is 96% full");
         assert_eq!(lamp.reasons.len(), 3);
         assert!(lamp.reasons.iter().all(|r| r.level != Level::Calm));
+    }
+
+    #[test]
+    fn percent_alone_does_not_light_a_big_disk() {
+        let gb = 1u64 << 30;
+        let disk = |used: u64, avail: u64| {
+            let mut s = Snapshot::default();
+            s.disks.push(Disk {
+                name: "sda".into(),
+                filesystems: vec![fs("/data", used * gb, avail * gb)],
+                ..Default::default()
+            });
+            evaluate(&s, &LampConfig::default()).level
+        };
+        // 85% of 8 TB leaves 1.2 TB; 90% of 1 TB leaves 100 GB.
+        assert_eq!(disk(6800, 1200), Level::Calm);
+        assert_eq!(disk(900, 100), Level::HeadsUp);
+        // Act does not care.
+        assert_eq!(disk(7700, 300), Level::Act);
     }
 
     #[test]

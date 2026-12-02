@@ -186,6 +186,7 @@ hide = ["/boot"]      # mount points to leave out
 [lamp]
 disk_warn = 85        # percent full
 disk_act = 95
+disk_ample_gb = 200   # with this much free, percent alone is not a heads-up
 # Temperatures follow each part's own limit: heads-up 10°C under it, act at
 # it. Set a key only to override that.
 # cpu_temp_act = 90   # °C

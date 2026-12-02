@@ -141,6 +141,9 @@ pub struct LampConfig {
     /// Filesystem use, in percent.
     pub disk_warn: f32,
     pub disk_act: f32,
+    /// A filesystem with this much free (GiB) is not a heads-up however full
+    /// it is in percent: 15% of a big disk is plenty. Act ignores it.
+    pub disk_ample_gb: f32,
     /// CPU package temperature, in °C. Unset, each one follows the part's
     /// own limit (see `TempLimit`).
     pub cpu_temp_warn: Option<f32>,
@@ -177,6 +180,7 @@ impl Default for LampConfig {
         LampConfig {
             disk_warn: 85.0,
             disk_act: 95.0,
+            disk_ample_gb: 200.0,
             cpu_temp_warn: None,
             cpu_temp_act: None,
             gpu_temp_warn: None,

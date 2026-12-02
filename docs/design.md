@@ -271,7 +271,7 @@ the drawer shows reasons as links to that tab.
 
 | Rule | Heads-up | Act |
 |---|---|---|
-| Filesystem use | `disk_warn` (85%) | `disk_act` (95%) |
+| Filesystem use | `disk_warn` (85%), with under `disk_ample_gb` (200) GiB free | `disk_act` (95%) |
 | Drive temperature | `drive_temp_warn` (limit - 10°C) | `drive_temp_act` (limit) |
 | CPU temperature | `cpu_temp_warn` (limit - 10°C) | `cpu_temp_act` (limit) |
 | GPU temperature | `gpu_temp_warn` (limit - 10°C) | `gpu_temp_act` (limit) |
