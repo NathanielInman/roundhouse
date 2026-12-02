@@ -30,6 +30,8 @@ pub struct BarLayout {
     /// Where the module that runs `rh bar` sits along the bar: 0 in
     /// `modules-left`, 0.5 in `modules-center`, 1 in `modules-right`.
     pub along: Option<f64>,
+    /// How the config runs `rh bar`, whether or not a bar shows the module.
+    pub exec: Option<String>,
 }
 
 impl BarLayout {
@@ -266,6 +268,14 @@ pub fn parse_config(text: &str) -> BarLayout {
         serde_json::Value::Array(a) => a,
         other => vec![other],
     };
+    let exec = bars
+        .iter()
+        .filter_map(|b| b.as_object())
+        .flat_map(|b| b.values())
+        .find(|m| runs_our_bar(m))
+        .and_then(|m| m.get("exec"))
+        .and_then(|e| e.as_str())
+        .map(String::from);
     let found = bars
         .iter()
         .find_map(|b| module_along(b).map(|along| (b, along)));
@@ -281,6 +291,7 @@ pub fn parse_config(text: &str) -> BarLayout {
         height: bar.get("height").and_then(|h| h.as_u64()).map(|h| h as u32),
         layer: bar.get("layer").and_then(|l| l.as_str()).map(String::from),
         along,
+        exec,
     }
 }
 
@@ -363,6 +374,16 @@ window#waybar.hidden { opacity: 0.2; }
         let t = parse_style("@define-color bg rgba(10, 20, 30, 0.9);\nwindow#waybar { background-color: @bg; color: rgb(200,200,200); }");
         assert_eq!(t.background.as_deref(), Some("rgba(10, 20, 30, 0.9)"));
         assert_eq!(t.foreground.as_deref(), Some("rgb(200,200,200)"));
+    }
+
+    #[test]
+    fn a_module_no_bar_lists_is_still_found() {
+        let l = parse_config(
+            r#"{"modules-right": ["clock"], "custom/roundhouse": {"exec": "~/.local/bin/rh bar"}}"#,
+        );
+        assert_eq!(l.along, None);
+        assert_eq!(l.exec.as_deref(), Some("~/.local/bin/rh bar"));
+        assert_eq!(parse_config(r#"{"modules-right": ["clock"]}"#).exec, None);
     }
 
     #[test]

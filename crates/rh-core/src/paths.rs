@@ -134,6 +134,21 @@ pub fn split_deleted(p: &std::path::Path) -> (PathBuf, bool) {
     }
 }
 
+/// The drawer: `ROUNDHOUSE_BOARD` when set (tests point it at a stand-in),
+/// else the one installed next to `rh`, else the one on `PATH`.
+pub fn board() -> Option<PathBuf> {
+    if let Some(b) = env_dir("ROUNDHOUSE_BOARD") {
+        return Some(b);
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    exe()
+        .and_then(|e| e.parent().map(|d| d.to_path_buf()))
+        .into_iter()
+        .chain(std::env::split_paths(&path))
+        .map(|d| d.join("rh-board"))
+        .find(|p| p.is_file())
+}
+
 /// This program's installed path, still right after an upgrade replaced
 /// the file (`current_exe` then ends in ` (deleted)`).
 pub fn exe() -> Option<PathBuf> {

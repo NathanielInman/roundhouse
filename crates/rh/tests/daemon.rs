@@ -66,15 +66,20 @@ impl Daemon {
         };
         let child = spawn(rh_at(&bin, &root).arg("daemon"));
         let d = Daemon { root, bin, child };
+        d.wait();
+        d
+    }
+
+    /// Waits until it listens.
+    fn wait(&self) {
         let start = Instant::now();
-        while !d.sock().exists() {
+        while !self.sock().exists() {
             assert!(
                 start.elapsed() < Duration::from_secs(10),
                 "daemon never listened"
             );
             std::thread::sleep(Duration::from_millis(50));
         }
-        d
     }
 
     fn sock(&self) -> PathBuf {
@@ -210,6 +215,30 @@ fn a_starting_drawer_gets_the_show_it_missed() {
     assert_eq!(event(&board.next().unwrap()), "snapshot");
     let e = board.next().unwrap();
     assert_eq!((event(&e), e["tab"].as_str()), ("show", Some("network")));
+}
+
+/// A click on a drawer that cannot start says why instead of doing nothing.
+#[test]
+fn a_drawer_that_gives_up_is_reported() {
+    let root = std::env::temp_dir().join(format!("rh-e2e-noboard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for d in ["run", "state", "config"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_rh"));
+    let child = spawn(
+        rh(&root)
+            .env("ROUNDHOUSE_BOARD", "/bin/false")
+            .arg("daemon"),
+    );
+    let d = Daemon { root, bin, child };
+    d.wait();
+    let r = d.request(r#"{"cmd":"toggle"}"#);
+    assert_eq!(r["ok"], false, "{r}");
+    let why = r["error"].as_str().unwrap();
+    assert!(why.contains("board.log"), "{why}");
+    // It is tried again on the next click, not held off.
+    assert_eq!(d.request(r#"{"cmd":"show"}"#)["ok"], false);
 }
 
 #[test]

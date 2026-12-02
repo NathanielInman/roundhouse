@@ -206,25 +206,18 @@ fn config_mtime() -> Option<SystemTime> {
         .ok()
 }
 
-/// Starts `rh-board`: `ROUNDHOUSE_BOARD` when set (tests point it at a
-/// stand-in), else the one installed next to `rh`, else the one on `PATH`.
-fn spawn_board() {
-    if let Some(b) = std::env::var_os("ROUNDHOUSE_BOARD").filter(|b| !b.is_empty()) {
-        let _ = std::process::Command::new(b)
-            .stdin(std::process::Stdio::null())
-            .spawn()
-            .map(|mut c| std::thread::spawn(move || c.wait()));
-        return;
-    }
-    let exe = std::env::current_exe().ok();
-    let local = exe
-        .as_ref()
-        .and_then(|e| e.parent())
-        .map(|d| d.join("rh-board"))
-        .filter(|p| p.exists());
-    let bin = local
-        .map(|p| p.into_os_string())
-        .unwrap_or_else(|| "rh-board".into());
+/// How a drawer that just started ended, once it has.
+type Ended = std::sync::mpsc::Receiver<std::process::ExitStatus>;
+
+/// How long a click waits to hear that the drawer it started gave up (a
+/// missing library, no display).
+const BOARD_GRACE: Duration = Duration::from_millis(400);
+
+/// Starts `rh-board` (see `paths::board`).
+fn spawn_board() -> Result<Ended, String> {
+    let bin = rh_core::paths::board().ok_or(
+        "cannot find rh-board: install it next to rh or on the daemon's PATH, then run `rh doctor`",
+    )?;
     let log = rh_core::paths::board_log();
     if let Some(dir) = log.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -240,21 +233,54 @@ fn spawn_board() {
             cmd.stdout(f).stderr(f2);
         }
     }
-    match cmd.spawn() {
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Ok(status) = child.wait() {
+            let _ = tx.send(status);
         }
-        Err(e) => eprintln!("rh: cannot start {}: {e}", bin.to_string_lossy()),
-    }
+    });
+    Ok(rx)
+}
+
+/// Waits a moment to see whether a drawer that just started gave up, and says
+/// why a click did nothing if it did.
+fn board_verdict(shared: &Shared, started: Result<Option<Ended>, String>) -> Reply {
+    let why = match started {
+        Ok(None) => return Reply::ok(),
+        Ok(Some(ended)) => match ended.recv_timeout(BOARD_GRACE) {
+            Ok(status) if !status.success() => {
+                let mut why = format!(
+                    "the drawer stopped as it started ({status}); see {}",
+                    rh_core::paths::board_log().display()
+                );
+                if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+                    why.push_str(
+                        ". The daemon has no WAYLAND_DISPLAY: run `systemctl --user import-environment WAYLAND_DISPLAY`, then `rh restart`",
+                    );
+                }
+                why
+            }
+            // Still running, or a stand-in that ended well.
+            _ => return Reply::ok(),
+        },
+        Err(why) => why,
+    };
+    eprintln!("rh: {why}");
+    // The next click tries again at once.
+    let mut st = shared.0.lock().unwrap();
+    st.board_started = None;
+    st.pending = None;
+    Reply::err(why)
 }
 
 /// Delivers a show or toggle to the drawer, starting it when none is
 /// connected.
-fn to_board(st: &mut State, ev: Event) {
+fn to_board(st: &mut State, ev: Event) -> Result<Option<Ended>, String> {
     if broadcast(&mut st.boards, &event_line(&ev)) > 0 {
-        return;
+        return Ok(None);
     }
     // Nobody to toggle: whatever was asked, the answer is to show.
     let show = match ev {
@@ -262,7 +288,7 @@ fn to_board(st: &mut State, ev: Event) {
         other => other,
     };
     if matches!(show, Event::Hide) {
-        return;
+        return Ok(None);
     }
     st.pending = Some(show);
     if st
@@ -270,8 +296,9 @@ fn to_board(st: &mut State, ev: Event) {
         .is_none_or(|t| t.elapsed() > Duration::from_secs(5))
     {
         st.board_started = Some(Instant::now());
-        spawn_board();
+        return spawn_board().map(Some);
     }
+    Ok(None)
 }
 
 fn handle(shared: Shared, stream: Stream) {
@@ -349,12 +376,12 @@ fn handle(shared: Shared, stream: Stream) {
                 return;
             }
             Request::Toggle { anchor, tab } => {
-                to_board(&mut lock.lock().unwrap(), Event::Toggle { anchor, tab });
-                Reply::ok()
+                let r = to_board(&mut lock.lock().unwrap(), Event::Toggle { anchor, tab });
+                board_verdict(&shared, r)
             }
             Request::Show { anchor, tab } => {
-                to_board(&mut lock.lock().unwrap(), Event::Show { anchor, tab });
-                Reply::ok()
+                let r = to_board(&mut lock.lock().unwrap(), Event::Show { anchor, tab });
+                board_verdict(&shared, r)
             }
             Request::Hide => {
                 let mut st = lock.lock().unwrap();

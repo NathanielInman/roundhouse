@@ -90,28 +90,32 @@ Put the binaries in `~/.local/bin`; the drawer needs `gtk4` and
 **From source:**
 
 ```sh
-# Arch: the drawer's libraries
-sudo pacman -S --needed gtk4 gtk4-layer-shell
+# Arch: the drawer's libraries, and Rust
+sudo pacman -S --needed gtk4 gtk4-layer-shell rust
 
 git clone https://github.com/NathanielInman/roundhouse
 cd roundhouse
 cargo build --release
 install -Dm755 target/release/rh target/release/rh-board -t ~/.local/bin/
-rh doctor
+~/.local/bin/rh doctor
 ```
 
 To upgrade, install the new binaries the same way. The daemon, the drawer
 and the bar module notice that their binary was replaced and switch to the
 new one within a few seconds; `rh restart` does it at once, and the drawer
 comes back on the next click. (Coming from 0.3, stop the old daemon once
-with `pkill -f 'rh daemon'` and restart waybar.)
+with `pkill -x rh` and restart waybar.)
 
 NVIDIA GPUs are read through NVML, which ships with the driver. Without it the
 GPU tile shows AMD cards or hides.
 
 ## Put it in your bar
 
+In waybar's `config.jsonc`, define the module and list it where you want it:
+
 ```jsonc
+"modules-right": ["custom/roundhouse", "clock"],
+
 "custom/roundhouse": {
   "exec": "~/.local/bin/rh bar",
   "return-type": "json",
@@ -121,13 +125,20 @@ GPU tile shows AMD cards or hides.
 ```
 
 Use full paths: a waybar started by systemd usually does not have
-`~/.local/bin` on its `PATH`. `rh bar` starts the daemon the first time it
+`~/.local/bin` on its `PATH`. From the Arch package, `rh` is in `/usr/bin`, so
+write plain `rh bar` and `rh toggle`. `rh doctor` checks that the module is
+listed and that its command exists. `rh bar` starts the daemon the first time it
 runs, and the daemon starts the drawer the first time you click. To have
-systemd keep the daemon running instead, enable the user unit from the
-package or the release (`systemctl --user enable --now roundhouse`). systemd
-restarts it after a crash, an upgrade or `rh restart`; if the bar starts a
-daemon first, the unit's own start finds it running and stops without an
-error.
+systemd keep the daemon running instead, enable the user unit
+(`systemctl --user enable --now roundhouse`). The package installs it; from
+the release tarball, put `roundhouse.service` in `~/.config/systemd/user/`;
+from source, copy `packaging/systemd/roundhouse.service` there and replace
+`@BINDIR@` with the directory `rh` is in. systemd restarts it after a crash,
+an upgrade or `rh restart`; if the bar starts a daemon first, the unit's own
+start finds it running and stops without an error. The unit starts with
+`graphical-session.target`, which uwsm and most desktops reach; a plain
+Hyprland or sway login does not, and there the bar starting the daemon is the
+simpler way.
 
 The module's class follows the lamp (`calm`, `heads-up`, `act`, `offline`), so
 the bar can color it:
@@ -136,6 +147,7 @@ the bar can color it:
 #custom-roundhouse.calm { color: #a3be8c; }
 #custom-roundhouse.heads-up { color: #ebcb8b; }
 #custom-roundhouse.act { color: #bf616a; }
+#custom-roundhouse.offline { color: #616e88; }
 ```
 
 In the drawer, <kbd>1</kbd>-<kbd>4</kbd> or <kbd>Tab</kbd> switch tabs, and
@@ -205,6 +217,25 @@ A typo costs only the key it is in: the rest of the file applies, and the
 bar's tooltip, the top of the drawer and `rh doctor` say what is wrong. `~/.config/roundhouse/style.css` overrides any part of the
 look; redefining one of the `@define-color rh_*` tokens in
 [style.css](crates/rh-board/src/style.css) recolors everything that uses it.
+
+## When something does not work
+
+Run `rh doctor` first: it checks the config, the daemon, the waybar module,
+the drawer and its libraries, and the sensors.
+
+- **The module does not show.** It must be listed in `modules-left`,
+  `modules-center` or `modules-right`, and its `exec` must exist. A box
+  instead of a dot means the bar's font has no Nerd Font glyphs: set
+  `bar.icon` to `"\u25CF"`.
+- **Clicking does nothing.** Run `rh toggle` in a terminal; it says why the
+  drawer did not start. The daemon logs to
+  `~/.local/state/roundhouse/daemon.log` and the drawer to `board.log` beside
+  it.
+- **It works from a terminal but not from the systemd unit.** The unit's
+  environment has no display: `systemctl --user import-environment
+  WAYLAND_DISPLAY`, then `rh restart`.
+- **The lamp is grey (`offline`).** No daemon is running; `rh restart` starts
+  one, and `daemon.log` says why the last one ended.
 
 ## Cost
 

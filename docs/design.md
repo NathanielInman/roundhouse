@@ -476,7 +476,9 @@ every sample, plus `{"event":"show",...}`, `{"event":"toggle",...}` and
 for good. A `bar` subscription receives waybar JSON lines, already
 formatted, only when they change. When a toggle arrives and no drawer is
 subscribed, the daemon starts `rh-board` (next to `rh`, else on `PATH`) and
-holds the show until it subscribes.
+holds the show until it subscribes. If it cannot be found, or ends with an
+error within 400 ms (a missing library, no display), the reply to the toggle
+says why and `rh toggle` exits 1.
 
 ## Upgrades
 

@@ -966,6 +966,57 @@ fn doctor() -> Result<i32> {
     r
 }
 
+/// Whether the drawer is installed, its libraries load, and it is this
+/// version.
+fn doctor_board() -> bool {
+    let Some(p) = paths::board() else {
+        check(
+            Some(false),
+            "drawer",
+            "rh-board is neither next to rh nor on PATH, so clicking the lamp opens nothing",
+        );
+        return false;
+    };
+    let at = p.display();
+    let out = std::process::Command::new(&p).arg("--version").output();
+    match out {
+        Ok(o) if o.status.success() => {
+            let said = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let mine = concat!("rh-board ", env!("CARGO_PKG_VERSION"));
+            let same = said == mine;
+            check(
+                Some(same),
+                "drawer",
+                &if same {
+                    at.to_string()
+                } else {
+                    format!(
+                        "{at} is {said:?}, rh is {}; install them together",
+                        env!("CARGO_PKG_VERSION")
+                    )
+                },
+            );
+            same
+        }
+        Ok(o) => {
+            let err = String::from_utf8_lossy(&o.stderr);
+            check(
+                Some(false),
+                "drawer",
+                &format!(
+                    "{at} does not run ({}); it needs gtk4 and gtk4-layer-shell",
+                    err.lines().next().unwrap_or("no message")
+                ),
+            );
+            false
+        }
+        Err(e) => {
+            check(Some(false), "drawer", &format!("{at} does not run ({e})"));
+            false
+        }
+    }
+}
+
 fn doctor_setup() -> Result<i32> {
     let mut failed = false;
     let (cfg, err) = Config::load();
@@ -1022,6 +1073,40 @@ fn doctor_setup() -> Result<i32> {
                     l.position.as_deref().unwrap_or("top")
                 ),
             );
+            if let Some(exec) = &l.exec {
+                let bin = exec.split_whitespace().next().unwrap_or(exec);
+                let path = paths::expand(bin);
+                let found = if bin.contains('/') {
+                    path.is_file()
+                } else {
+                    std::env::var_os("PATH")
+                        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
+                };
+                failed |= !found;
+                check(
+                    Some(found),
+                    "waybar module",
+                    &if found {
+                        format!("runs `{exec}`")
+                    } else {
+                        format!("runs `{exec}`, and there is no {bin}")
+                    },
+                );
+                if l.along.is_none() {
+                    failed = true;
+                    check(
+                        Some(false),
+                        "waybar module",
+                        "it is defined but in none of modules-left, modules-center and modules-right",
+                    );
+                }
+            } else {
+                check(
+                    None,
+                    "waybar module",
+                    "nothing in this config runs `rh bar`; see \"Put it in your bar\" in the README",
+                );
+            }
         }
         None => check(None, "waybar config", "not found"),
     }
@@ -1044,18 +1129,7 @@ fn doctor_setup() -> Result<i32> {
             ),
         }
     }
-    let board = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("rh-board")))
-        .filter(|p| p.exists());
-    match board {
-        Some(p) => check(Some(true), "drawer", &p.display().to_string()),
-        None => check(
-            None,
-            "drawer",
-            "rh-board not next to rh; it must be on PATH",
-        ),
-    }
+    failed |= !doctor_board();
     let (s, _) = snapshot(false);
     check(
         s.machine.cpu.temp.is_some().then_some(true),
