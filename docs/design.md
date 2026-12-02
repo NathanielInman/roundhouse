@@ -446,8 +446,8 @@ buttons to a non-consuming event, which reports presses elsewhere, and closing
 gives up the keyboard and the pointer before the close animation. A press on
 the bar icon closes the drawer, and the toggle the bar then sends for that
 press is dropped unless it asks for another tab. Without Hyprland's Lua config
-(0.55) the surface takes the pointer everywhere: a click on its own monitor
-closes it and is spent.
+(0.55), or with a touch screen, the surface takes the pointer everywhere: a
+click on its own monitor closes it and is spent.
 
 ## Theme
 

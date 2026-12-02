@@ -933,6 +933,7 @@ impl Drawer {
                         "rh-board: the daemon speaks protocol {proto}, this drawer {}; install the matching rh-board",
                         rh_core::protocol::PROTO
                     );
+                    self.outside.shutdown();
                     std::process::exit(1);
                 }
                 // The daemon was away, so it does not know the drawer is open.
@@ -957,7 +958,11 @@ impl Drawer {
             Msg::Event(Event::Hide) => self.hide(),
             // The daemon is restarting or was upgraded; it starts the new
             // drawer the next time one is asked for.
-            Msg::Event(Event::Quit) => std::process::exit(0),
+            Msg::Event(Event::Quit) => {
+                // Its mouse binds would stay in the compositor.
+                self.outside.shutdown();
+                std::process::exit(0)
+            }
             Msg::Restyle => {
                 crate::linux::apply_styles();
                 let (cfg, err) = Config::load_over(&self.cfg.borrow());
