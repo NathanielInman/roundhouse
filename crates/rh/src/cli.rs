@@ -616,6 +616,14 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
             } else {
                 String::new()
             };
+            if f.total == 0 {
+                println!(
+                    "    {:<24}{}",
+                    format!("{}{extra}", paths_tilde(&f.mounts[0])),
+                    f.stale_text()
+                );
+                continue;
+            }
             println!(
                 "    {:<24}{:>8} / {:<8}{:>4.0}%{stale}",
                 format!("{}{extra}", paths_tilde(&f.mounts[0])),

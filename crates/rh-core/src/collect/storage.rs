@@ -42,13 +42,17 @@ const SKIP_UNDER: &[&str] = &[
     "/var/lib/containers",
 ];
 
-/// How long a share gets to report its size before the sample moves on.
+/// How long filesystems get to report their sizes before the sample moves
+/// on.
 const NET_DEADLINE: Duration = Duration::from_millis(300);
-/// A share whose size query has been out this long is "not answering".
+/// A filesystem whose size query has been out this long is "not answering".
 const STALE_AFTER: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountEntry {
+    /// The mount's id and the id of the mount it sits on.
+    pub id: u32,
+    pub parent: u32,
     /// The directory of the filesystem that is mounted (`/` unless it is a
     /// bind mount or a btrfs subvolume).
     pub root: String,
@@ -117,6 +121,8 @@ pub fn parse_mountinfo(text: &str) -> Vec<MountEntry> {
                 .then(|| share_server(&source, r.get(2).copied().unwrap_or("")))
                 .flatten();
             Some(MountEntry {
+                id: l[0].parse().ok()?,
+                parent: l[1].parse().ok()?,
                 root: unescape(l[3]),
                 mount: unescape(l[4]),
                 opts: l[5].to_string(),
@@ -126,6 +132,37 @@ pub fn parse_mountinfo(text: &str) -> Vec<MountEntry> {
             })
         })
         .collect()
+}
+
+/// Whether `path` is `at` or inside it.
+fn under(path: &str, at: &str) -> bool {
+    at == "/"
+        || path == at
+        || path
+            .strip_prefix(at)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The mount a path really leads to, walking the mount tree the way the
+/// kernel does. Something mounted over a path (a share over a local disk, an
+/// automount over a share) hides what was there, and mountinfo lists both.
+fn resolve<'a>(entries: &'a [MountEntry], path: &str) -> Option<&'a MountEntry> {
+    let mut cur = entries
+        .iter()
+        .find(|e| e.mount == "/" && !entries.iter().any(|p| p.id == e.parent && p.id != e.id))?;
+    // Each step goes to a mount that sits on the last one, so this ends;
+    // the bound is for a mountinfo that does not make sense.
+    for _ in 0..entries.len() {
+        let next = entries
+            .iter()
+            .filter(|e| e.parent == cur.id && e.id != cur.id && under(path, &e.mount))
+            .min_by_key(|e| e.mount.len());
+        match next {
+            Some(n) => cur = n,
+            None => break,
+        }
+    }
+    Some(cur)
 }
 
 fn skipped(mount: &str) -> bool {
@@ -164,31 +201,42 @@ fn model_of(disk: &str) -> Option<String> {
     read_trim(dev.join("model")).map(|m| m.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// The words of an OS error without its number: "Stale file handle".
+fn error_text(e: &std::io::Error) -> String {
+    let s = e.to_string();
+    match s.split_once(" (os error") {
+        Some((words, _)) => words.to_string(),
+        None => s,
+    }
+}
+
 /// `(total, used, avail)` in bytes.
 pub type Sizes = (u64, u64, u64);
 
 #[cfg(unix)]
-pub fn statvfs(path: &str) -> Option<Sizes> {
-    let c = std::ffi::CString::new(path).ok()?;
+pub fn statvfs(path: &str) -> std::io::Result<Sizes> {
+    let c = std::ffi::CString::new(path)?;
+    // SAFETY: an all-zero statvfs is valid, and the call only writes into it.
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: c is a valid C string and s is ours.
     if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
-        return None;
+        return Err(std::io::Error::last_os_error());
     }
     let f = s.f_frsize as u64;
     let total = s.f_blocks as u64 * f;
     let free = s.f_bfree as u64 * f;
     let avail = s.f_bavail as u64 * f;
-    Some((total, total.saturating_sub(free), avail))
+    Ok((total, total.saturating_sub(free), avail))
 }
 
 #[cfg(not(unix))]
-pub fn statvfs(_path: &str) -> Option<Sizes> {
-    None
+pub fn statvfs(_path: &str) -> std::io::Result<Sizes> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 struct Probe {
     /// The sizes and how long the query took, in milliseconds.
-    rx: Receiver<(Option<Sizes>, f32)>,
+    rx: Receiver<(std::io::Result<Sizes>, f32)>,
     since: Instant,
 }
 
@@ -203,10 +251,14 @@ struct HostCheck {
 /// How often a stale share's server is pinged.
 const HOST_EVERY: Duration = Duration::from_secs(10);
 
-/// What one share's size query came back with.
-struct NetSize {
+/// What one filesystem's size query came back with.
+struct Size {
     sizes: Option<Sizes>,
     stale: bool,
+    /// The query answered with an error.
+    error: Option<String>,
+    /// The error says the filesystem is not ours to look at.
+    private: bool,
     ms: Option<f32>,
 }
 
@@ -214,17 +266,18 @@ struct NetSize {
 pub struct Storage {
     probes: HashMap<String, Probe>,
     last: HashMap<String, Sizes>,
-    /// How long each share's last answered query took.
+    /// How long each filesystem's last answered query took.
     took: HashMap<String, f32>,
     hosts: HashMap<String, HostCheck>,
     models: HashMap<String, Option<String>>,
 }
 
 impl Storage {
-    /// Sizes every share on its own helper thread, all under one deadline,
-    /// so three slow shares cost 300 ms, not 900. Returns each mount's
-    /// freshest size and whether it has stopped answering.
-    fn net_sizes(&mut self, mounts: &[String]) -> HashMap<String, NetSize> {
+    /// Sizes every filesystem on its own helper thread, all under one
+    /// deadline, so three slow shares cost 300 ms, not 900. Local ones too: a
+    /// failing disk or a FUSE process can hang a query like a share does.
+    /// Returns each mount's freshest size and whether it stopped answering.
+    fn sizes(&mut self, mounts: &[String]) -> HashMap<String, Size> {
         let start = Instant::now();
         for m in mounts {
             if !self.probes.contains_key(m) {
@@ -244,27 +297,41 @@ impl Storage {
             let Some(p) = self.probes.get(m) else {
                 continue;
             };
-            let left = deadline.saturating_duration_since(Instant::now());
-            let stale = match p.rx.recv_timeout(left) {
+            // One that is already known not to answer is not waited for.
+            let left = if p.since.elapsed() > STALE_AFTER {
+                Duration::ZERO
+            } else {
+                deadline.saturating_duration_since(Instant::now())
+            };
+            let (mut stale, mut error, mut private) = (false, None, false);
+            match p.rx.recv_timeout(left) {
                 Ok((v, ms)) => {
                     self.probes.remove(m);
-                    if let Some(v) = v {
-                        self.last.insert(m.clone(), v);
+                    match v {
+                        Ok(v) => {
+                            self.last.insert(m.clone(), v);
+                            self.took.insert(m.clone(), ms);
+                        }
+                        Err(e) => {
+                            stale = true;
+                            private = e.kind() == std::io::ErrorKind::PermissionDenied;
+                            error = Some(error_text(&e));
+                        }
                     }
-                    self.took.insert(m.clone(), ms);
-                    false
                 }
-                Err(RecvTimeoutError::Timeout) => p.since.elapsed() > STALE_AFTER,
+                Err(RecvTimeoutError::Timeout) => stale = p.since.elapsed() > STALE_AFTER,
                 Err(RecvTimeoutError::Disconnected) => {
                     self.probes.remove(m);
-                    true
+                    stale = true;
                 }
             };
             out.insert(
                 m.clone(),
-                NetSize {
+                Size {
                     sizes: self.last.get(m).copied(),
                     stale,
+                    error,
+                    private,
                     ms: self.took.get(m).copied(),
                 },
             );
@@ -310,10 +377,11 @@ impl Storage {
             return vec![];
         };
         let entries = parse_mountinfo(&text);
-        let real_mounts: Vec<&str> = entries
+        // Mounts another one hides are left out: their path leads somewhere
+        // else, so asking about it would ask (or wake) the wrong filesystem.
+        let entries: Vec<&MountEntry> = entries
             .iter()
-            .filter(|e| e.fstype != "autofs")
-            .map(|e| e.mount.as_str())
+            .filter(|e| resolve(&entries, &e.mount).is_some_and(|r| r.id == e.id))
             .collect();
 
         // source -> (fstype, mounts, readonly)
@@ -335,7 +403,7 @@ impl Storage {
                 continue;
             }
             if e.fstype == "autofs" {
-                if !real_mounts.contains(&e.mount.as_str()) && !hide.contains(&e.mount) {
+                if !hide.contains(&e.mount) {
                     on_demand.push(e.mount.clone());
                 }
                 continue;
@@ -365,40 +433,39 @@ impl Storage {
             let server = servers.get(&source).cloned();
             found.push((source, fstype, mounts, readonly, server));
         }
-        let shares: Vec<String> = found
-            .iter()
-            .filter(|f| NETWORK.contains(&f.1.as_str()))
-            .map(|f| f.2[0].clone())
-            .collect();
-        let mut net = self.net_sizes(&shares);
+        let asked: Vec<String> = found.iter().map(|f| f.2[0].clone()).collect();
+        let mut answers = self.sizes(&asked);
 
         let mut disks: BTreeMap<String, Disk> = BTreeMap::new();
         for (source, fstype, mounts, readonly, server) in found {
             let network = NETWORK.contains(&fstype.as_str());
-            let (sizes, stale, probe_ms) = if network {
-                match net.remove(&mounts[0]) {
-                    Some(n) => (n.sizes, n.stale, n.ms),
-                    None => (None, false, None),
-                }
-            } else {
-                (statvfs(&mounts[0]), false, None)
+            let Some(answer) = answers.remove(&mounts[0]) else {
+                continue;
             };
+            let stale = answer.stale;
             // A share that stopped answering: is its server there at all?
             let host_up = match (&server, stale) {
                 (Some(s), true) => self.host_up(s),
                 _ => None,
             };
-            let Some((total, used, avail)) = sizes else {
-                continue;
+            // One that has never given its size is still listed when it is
+            // not answering, unless it is not ours to look at.
+            let (total, used, avail) = match answer.sizes {
+                Some(s) => s,
+                None if stale && !answer.private => (0, 0, 0),
+                None => continue,
             };
-            if total == 0 {
+            if total == 0 && !stale {
                 continue;
             }
             let (key, kind) = if network {
                 (source.clone(), DiskKind::Network)
             } else {
-                let dev = std::fs::canonicalize(&source)
-                    .ok()
+                // Only device nodes: a ZFS dataset (`tank/data`) is not a
+                // path.
+                let dev = Some(&source)
+                    .filter(|s| s.starts_with("/dev/"))
+                    .and_then(|s| std::fs::canonicalize(s).ok())
                     .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()));
                 match dev {
                     Some(d) => (disk_of(&d, 0), DiskKind::Local),
@@ -431,7 +498,8 @@ impl Storage {
                 avail,
                 readonly,
                 stale,
-                probe_ms,
+                error: answer.error,
+                probe_ms: answer.ms.filter(|_| network),
                 server,
                 server_up: host_up,
             });
@@ -500,6 +568,8 @@ mod tests {
         assert_eq!(
             e[0],
             MountEntry {
+                id: 22,
+                parent: 1,
                 root: "/@".into(),
                 mount: "/".into(),
                 opts: "rw,noatime".into(),
@@ -512,6 +582,65 @@ mod tests {
         assert_eq!(e[6].source, "//192.168.1.51/private");
         assert_eq!(e[6].server.as_deref(), Some("192.168.1.51"));
         assert_eq!(e[7].mount, "/mnt/My Disk");
+    }
+
+    /// A hung share mounted over a local disk, an automount over a mounted
+    /// share, and a mount inside a directory another mount covered.
+    const STACKED: &str = "\
+42 1 0:30 / / rw - ext4 /dev/sda1 rw
+50 42 259:5 / /scratch rw - ext4 /dev/sdb1 rw
+51 50 0:90 / /scratch rw - fuse.sshfs nas:/scratch rw
+60 42 0:91 / /media rw - cifs //nas/media rw
+61 60 0:92 / /media rw - autofs systemd-1 rw
+70 42 259:6 / /srv/data rw - ext4 /dev/sdc1 rw
+71 42 259:7 / /srv rw - ext4 /dev/sdd1 rw
+80 42 259:8 / /home rw - ext4 /dev/sde1 rw
+81 80 259:9 / /home/nate/Sites rw - ext4 /dev/sdf1 rw
+";
+
+    #[test]
+    fn a_path_leads_to_the_mount_on_top() {
+        let e = parse_mountinfo(STACKED);
+        let id = |p: &str| resolve(&e, p).unwrap().id;
+        assert_eq!(id("/"), 42);
+        assert_eq!(id("/scratch"), 51);
+        assert_eq!(id("/scratch/x"), 51);
+        assert_eq!(id("/scratchy"), 42);
+        assert_eq!(id("/media"), 61);
+        assert_eq!(id("/srv/data"), 71);
+        assert_eq!(id("/home/nate/Sites"), 81);
+        // The ordinary one: everything is where it says.
+        let e = parse_mountinfo(MI);
+        let e: Vec<MountEntry> = e
+            .into_iter()
+            .filter(|m| m.parent != 49 && m.parent != 67)
+            .collect();
+        assert_eq!(resolve(&e, "/home/nate/Sites").unwrap().id, 45);
+    }
+
+    #[test]
+    fn a_dead_filesystem_is_not_waited_for() {
+        let mut s = Storage::default();
+        let (_tx, rx) = mpsc::channel();
+        let Some(since) = Instant::now().checked_sub(Duration::from_secs(60)) else {
+            return;
+        };
+        s.probes.insert("/mnt/dead".into(), Probe { rx, since });
+        let start = Instant::now();
+        let out = s.sizes(&["/mnt/dead".to_string()]);
+        assert!(out["/mnt/dead"].stale && out["/mnt/dead"].sizes.is_none());
+        assert!(start.elapsed() < NET_DEADLINE);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_error_is_not_a_healthy_answer() {
+        let mut s = Storage::default();
+        s.last.insert("/no/such/mount".into(), (100, 10, 90));
+        let out = s.sizes(&["/no/such/mount".to_string()]);
+        let a = &out["/no/such/mount"];
+        assert!(a.stale && a.error.is_some() && !a.private);
+        assert_eq!(a.sizes, Some((100, 10, 90)));
     }
 
     #[test]

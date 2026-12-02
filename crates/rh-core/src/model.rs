@@ -411,9 +411,13 @@ pub struct Filesystem {
     pub used: u64,
     pub avail: u64,
     pub readonly: bool,
-    /// The last size query did not answer in time (a share that went away).
+    /// The last size query did not answer in time, or failed (a share that
+    /// went away).
     #[serde(default)]
     pub stale: bool,
+    /// What the size query failed with, when it answered with an error.
+    #[serde(default)]
+    pub error: Option<String>,
     /// How long the last answered size query took, for network shares.
     #[serde(default)]
     pub probe_ms: Option<f32>,
@@ -429,6 +433,9 @@ impl Filesystem {
     /// What a stale share's state says: whether it is the share or the
     /// server that went away.
     pub fn stale_text(&self) -> String {
+        if let Some(e) = &self.error {
+            return format!("not answering ({e})");
+        }
         let server = self.server.as_deref().unwrap_or("the server");
         match self.server_up {
             Some(true) => format!("not answering, but {server} is up"),

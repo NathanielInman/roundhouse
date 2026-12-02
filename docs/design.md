@@ -118,11 +118,19 @@ was due, not after the work finished.
   path.
 - Filesystems group into their physical disk through device-mapper slaves and
   partition parents. The disk's model comes from `device/model`.
-- Network filesystems are sized on helper threads, all under one 300 ms
-  deadline, and each answer records how long it took (over 300 ms is
-  "slow"). A share that keeps its thread busy past two seconds is marked
-  "not answering" and keeps its last known size. It never counts toward the
-  lamp. While it is stale, its server (`addr=` from the mount options, else
+- Only the mount a path leads to counts. mountinfo also lists mounts another
+  one hides (a share mounted over a local directory, an automount over a
+  share), so each path is walked through the mount tree by id, and a hidden
+  mount is left out: asking about its path would ask, or wake, what covers
+  it.
+- Filesystems are sized on helper threads, local ones too (a failing disk or
+  a FUSE process hangs a query as well as a share does), all under one
+  300 ms deadline. A share's answer records how long it took (over 300 ms is
+  "slow"). A filesystem that keeps its thread busy past two seconds, or
+  answers with an error, is marked "not answering" and keeps its last known
+  size; from then on no sample waits for it. One that never gave a size is
+  still listed, unless the error is that it is not ours to look at. It never
+  counts toward the lamp. While a share is stale, its server (`addr=` from the mount options, else
   the host in the source) is pinged every 10 s, so the drawer can say "not
   answering, but rime is up" (the share is the problem) or "rime is
   unreachable" (the server or the network is).
