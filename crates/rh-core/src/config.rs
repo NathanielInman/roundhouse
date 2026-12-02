@@ -165,6 +165,8 @@ pub struct LampConfig {
     pub fan_loud_rpm: u32,
     /// The same for a GPU fan, in percent.
     pub fan_loud_pct: f32,
+    /// Failed systemd units, system and user, are a heads-up.
+    pub units: bool,
     /// Seconds a temperature must stay past its heads-up line before the
     /// lamp rises, so a spike does not change the light.
     pub attack: f32,
@@ -192,6 +194,7 @@ impl Default for LampConfig {
             mem_free_act: 5.0,
             fan_loud_rpm: 1600,
             fan_loud_pct: 60.0,
+            units: true,
             attack: 10.0,
             sustain: 30.0,
             release: 30.0,

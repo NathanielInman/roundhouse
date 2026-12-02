@@ -116,11 +116,31 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             continue;
         }
         for fs in &disk.filesystems {
+            let mount = fs.mounts.first().map(String::as_str).unwrap_or(&fs.source);
+            if fs.turned_readonly {
+                r.push(
+                    format!("ro:{mount}"),
+                    Level::Act,
+                    "storage",
+                    format!("{mount} turned read-only: an error stopped the kernel writing to it"),
+                    Kind::Steady,
+                );
+            }
             if fs.stale || fs.readonly || fs.total == 0 {
                 continue;
             }
+            if let Some(pct) = fs.inodes_pct() {
+                let key = format!("inodes:{mount}");
+                let level = classify(pct, t.disk_warn, t.disk_act, prev(&key), DISK_MARGIN);
+                r.push(
+                    key,
+                    level,
+                    "storage",
+                    format!("{mount} has used {pct:.0}% of its inodes (files it can hold)"),
+                    Kind::Steady,
+                );
+            }
             let pct = fs.used_pct();
-            let mount = fs.mounts.first().map(String::as_str).unwrap_or(&fs.source);
             let key = format!("fs:{mount}");
             let was = prev(&key);
             let mut level = classify(pct, t.disk_warn, t.disk_act, was, DISK_MARGIN);
@@ -147,6 +167,41 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
                 t.drive_temp(disk.temp_limit),
             );
         }
+    }
+
+    for a in &m.health.arrays {
+        r.push(
+            a.key.clone(),
+            a.level,
+            "storage",
+            a.text.clone(),
+            Kind::Steady,
+        );
+    }
+    if m.health.oom_kills > 0 {
+        let n = m.health.oom_kills;
+        let what = if n == 1 { "process" } else { "processes" };
+        r.push(
+            "mem.oom".into(),
+            Level::HeadsUp,
+            "machine",
+            format!("the kernel killed {n} {what} for memory in the last 10 minutes"),
+            Kind::Steady,
+        );
+    }
+    for u in &m.health.units {
+        let (whose, word) = if u.user {
+            ("user", "your unit ")
+        } else {
+            ("system", "")
+        };
+        r.push(
+            format!("unit:{whose}:{}", u.name),
+            Level::HeadsUp,
+            "machine",
+            format!("{word}{} failed", u.name),
+            Kind::Steady,
+        );
     }
 
     if let Some(temp) = m.cpu.temp {
@@ -687,6 +742,60 @@ pub(crate) mod tests {
         assert_eq!(disk(900, 100), Level::HeadsUp);
         // Act does not care.
         assert_eq!(disk(7700, 300), Level::Act);
+    }
+
+    #[test]
+    fn damage_the_kernel_knows_about() {
+        let mut s = Snapshot::default();
+        let mut ro = fs("/data", 10, 90);
+        ro.turned_readonly = true;
+        let mut inodes = fs("/srv", 10, 90);
+        (inodes.inodes, inodes.inodes_free) = (1000, 20);
+        s.disks.push(Disk {
+            name: "sda".into(),
+            filesystems: vec![ro, inodes],
+            ..Default::default()
+        });
+        let h = &mut s.machine.health;
+        h.oom_kills = 2;
+        h.arrays.push(crate::model::ArrayHealth {
+            key: "array:md0".into(),
+            level: Level::Act,
+            text: "md0 is degraded: 1 disk missing".into(),
+        });
+        h.units.push(crate::model::FailedUnit {
+            name: "nginx.service".into(),
+            ..Default::default()
+        });
+        h.units.push(crate::model::FailedUnit {
+            name: "sync.service".into(),
+            user: true,
+            ..Default::default()
+        });
+        let lamp = evaluate(&s, &LampConfig::default());
+        let got: Vec<_> = lamp
+            .reasons
+            .iter()
+            .map(|r| (r.level, r.text.as_str()))
+            .collect();
+        use Level::{Act, HeadsUp};
+        assert_eq!(
+            got,
+            [
+                (
+                    Act,
+                    "/data turned read-only: an error stopped the kernel writing to it"
+                ),
+                (Act, "/srv has used 98% of its inodes (files it can hold)"),
+                (Act, "md0 is degraded: 1 disk missing"),
+                (
+                    HeadsUp,
+                    "the kernel killed 2 processes for memory in the last 10 minutes"
+                ),
+                (HeadsUp, "nginx.service failed"),
+                (HeadsUp, "your unit sync.service failed"),
+            ]
+        );
     }
 
     #[test]

@@ -55,6 +55,9 @@ pub struct Machine {
     pub gpus: Vec<Gpu>,
     #[serde(default)]
     pub network: Network,
+    /// Damage the kernel or systemd already knows about.
+    #[serde(default)]
+    pub health: Health,
     /// Every spinning fan the board reports.
     #[serde(default)]
     pub fans: Vec<Fan>,
@@ -64,6 +67,38 @@ pub struct Machine {
     /// closed and every second while it is open.
     #[serde(default)]
     pub times: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Health {
+    /// Processes the kernel killed for memory in the last ten minutes.
+    pub oom_kills: u64,
+    /// Arrays and pools that are not well.
+    pub arrays: Vec<ArrayHealth>,
+    /// Failed systemd units (not one-offs from `systemd-run`).
+    pub units: Vec<FailedUnit>,
+}
+
+/// An md array, btrfs filesystem or ZFS pool that is not well.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct ArrayHealth {
+    /// The lamp's key for it: `array:md0`.
+    pub key: String,
+    pub level: Level,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct FailedUnit {
+    /// `nginx.service`.
+    pub name: String,
+    /// Its description.
+    pub about: String,
+    /// The user manager's, rather than the system's.
+    pub user: bool,
 }
 
 /// Throughput summed over the interfaces backed by real devices.
@@ -450,7 +485,17 @@ pub struct Filesystem {
     pub total: u64,
     pub used: u64,
     pub avail: u64,
+    /// How many files it can hold and how many more fit; 0 where there is no
+    /// fixed number (btrfs, vfat).
+    #[serde(default)]
+    pub inodes: u64,
+    #[serde(default)]
+    pub inodes_free: u64,
     pub readonly: bool,
+    /// The kernel stopped writing to it (it was writable before, or says it
+    /// is in emergency read-only mode): what an error does to a filesystem.
+    #[serde(default)]
+    pub turned_readonly: bool,
     /// The last size query did not answer in time, or failed (a share that
     /// went away).
     #[serde(default)]
@@ -482,6 +527,12 @@ impl Filesystem {
             Some(false) => format!("not answering: {server} is unreachable"),
             None => "not answering".into(),
         }
+    }
+
+    /// Percent of its inodes in use, where it has a fixed number.
+    pub fn inodes_pct(&self) -> Option<f32> {
+        (self.inodes > 0)
+            .then(|| (1.0 - self.inodes_free as f64 / self.inodes as f64) as f32 * 100.0)
     }
 
     /// A share whose size query answered, but slowly.

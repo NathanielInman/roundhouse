@@ -1530,7 +1530,9 @@ impl Drawer {
                     String::new()
                 };
                 let pct = f.used_pct();
-                let (right, right_class) = if f.stale {
+                let (right, right_class) = if f.turned_readonly {
+                    ("turned read-only".to_string(), "act")
+                } else if f.stale {
                     (f.stale_text(), "heads-up")
                 } else if f.slow() {
                     (

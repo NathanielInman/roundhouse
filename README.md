@@ -29,8 +29,9 @@ remembered anything or told me which number mattered. That drawer is what
 Roundhouse replaces.
 
 - **One lamp.** The bar shows a single dot. It turns amber or red only when
-  something needs you: a filesystem filling up, a drive or CPU running hot,
-  memory pressure. The tooltip says why, and a click shows the rest. A
+  something needs you: a filesystem filling up or turned read-only, a
+  degraded array, a drive or CPU running hot, memory pressure, a process
+  killed for memory, a failed service. The tooltip says why, and a click shows the rest. A
   two-second spike does not change it, a CPU boosting to its limit is not an
   alarm until it sits there, and a value hovering at a line does not make it
   flicker.
@@ -193,6 +194,7 @@ disk_ample_gb = 200   # with this much free, percent alone is not a heads-up
 # cpu_temp_act = 90   # °C
 fan_loud_rpm = 1600   # while recording, a fan this fast is a heads-up
 fan_loud_pct = 60     # the same for a GPU fan, in percent
+units = true          # failed systemd units are a heads-up
 attack = 10           # seconds a temperature stays high before the lamp rises
 sustain = 30          # seconds at its limit before act (CPUs boost to it)
 release = 30          # seconds clear before the lamp falls
@@ -255,7 +257,7 @@ samples every second and adds CPU, memory and network by app.
 
 1. **Arch tab:** is it safe to update today? Unread Arch news that needs
    manual steps, pending repo and AUR updates, `.pacnew` files, orphans,
-   failed units, and "reboot needed" when the running kernel no longer
+   and "reboot needed" when the running kernel no longer
    matches the installed one.
 2. **Timeline:** what happened while I was away? OOM kills, thermal spikes,
    shares dropping and updates, folded into episodes. Dragging across its

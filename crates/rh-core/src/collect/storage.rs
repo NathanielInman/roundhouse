@@ -11,7 +11,7 @@
 use super::hwmon::Reading;
 use super::{read, read_trim};
 use crate::model::{Disk, DiskKind, Filesystem};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -60,6 +60,10 @@ pub struct MountEntry {
     pub opts: String,
     pub fstype: String,
     pub source: String,
+    /// The filesystem itself (not just this mount of it) is read-only.
+    pub super_ro: bool,
+    /// The kernel stopped writing to it after an error.
+    pub emergency: bool,
     /// For a network share, the server it talks to: `addr=` from the
     /// filesystem's options, else the host in the source.
     pub server: Option<String>,
@@ -120,7 +124,13 @@ pub fn parse_mountinfo(text: &str) -> Vec<MountEntry> {
                 .contains(&r[0])
                 .then(|| share_server(&source, r.get(2).copied().unwrap_or("")))
                 .flatten();
+            let super_opts: Vec<&str> = r.get(2).map_or(vec![], |o| o.split(',').collect());
             Some(MountEntry {
+                super_ro: super_opts.contains(&"ro"),
+                // ext4 since 6.15; older kernels set plain `ro`.
+                emergency: super_opts
+                    .iter()
+                    .any(|o| ["emergency_ro", "shutdown"].contains(o)),
                 id: l[0].parse().ok()?,
                 parent: l[1].parse().ok()?,
                 root: unescape(l[3]),
@@ -210,8 +220,15 @@ fn error_text(e: &std::io::Error) -> String {
     }
 }
 
-/// `(total, used, avail)` in bytes.
-pub type Sizes = (u64, u64, u64);
+/// Sizes in bytes, and how many files fit where that is a fixed number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sizes {
+    pub total: u64,
+    pub used: u64,
+    pub avail: u64,
+    pub inodes: u64,
+    pub inodes_free: u64,
+}
 
 #[cfg(unix)]
 pub fn statvfs(path: &str) -> std::io::Result<Sizes> {
@@ -225,8 +242,13 @@ pub fn statvfs(path: &str) -> std::io::Result<Sizes> {
     let f = s.f_frsize as u64;
     let total = s.f_blocks as u64 * f;
     let free = s.f_bfree as u64 * f;
-    let avail = s.f_bavail as u64 * f;
-    Ok((total, total.saturating_sub(free), avail))
+    Ok(Sizes {
+        total,
+        used: total.saturating_sub(free),
+        avail: s.f_bavail as u64 * f,
+        inodes: s.f_files as u64,
+        inodes_free: s.f_ffree as u64,
+    })
 }
 
 #[cfg(not(unix))]
@@ -270,6 +292,8 @@ pub struct Storage {
     took: HashMap<String, f32>,
     hosts: HashMap<String, HostCheck>,
     models: HashMap<String, Option<String>>,
+    /// Sources seen writable since the start.
+    writable: HashSet<String>,
 }
 
 impl Storage {
@@ -399,6 +423,19 @@ impl Storage {
             .map(|e| e.mount.as_str())
             .collect();
         let mut on_demand = vec![];
+        // Filesystems the kernel stopped writing to: in emergency mode, or
+        // read-only as a whole after having been writable.
+        let mut turned: HashSet<String> = HashSet::new();
+        for e in &entries {
+            if !LOCAL.contains(&e.fstype.as_str()) {
+                continue;
+            }
+            if !e.super_ro && !e.emergency {
+                self.writable.insert(e.source.clone());
+            } else if e.emergency || self.writable.contains(&e.source) {
+                turned.insert(e.source.clone());
+            }
+        }
         let servers: HashMap<String, String> = entries
             .iter()
             .filter_map(|e| Some((e.source.clone(), e.server.clone()?)))
@@ -455,12 +492,12 @@ impl Storage {
             };
             // One that has never given its size is still listed when it is
             // not answering, unless it is not ours to look at.
-            let (total, used, avail) = match answer.sizes {
+            let size = match answer.sizes {
                 Some(s) => s,
-                None if stale && !answer.private => (0, 0, 0),
+                None if stale && !answer.private => Sizes::default(),
                 None => continue,
             };
-            if total == 0 && !stale {
+            if size.total == 0 && !stale {
                 continue;
             }
             let (key, kind) = if network {
@@ -495,12 +532,15 @@ impl Storage {
                 filesystems: vec![],
             });
             disk.filesystems.push(Filesystem {
+                turned_readonly: turned.contains(&source),
                 source,
                 fstype,
                 mounts,
-                total,
-                used,
-                avail,
+                total: size.total,
+                used: size.used,
+                avail: size.avail,
+                inodes: size.inodes,
+                inodes_free: size.inodes_free,
                 readonly,
                 stale,
                 error: answer.error,
@@ -575,6 +615,8 @@ mod tests {
             MountEntry {
                 id: 22,
                 parent: 1,
+                super_ro: false,
+                emergency: false,
                 root: "/@".into(),
                 mount: "/".into(),
                 opts: "rw,noatime".into(),
@@ -624,6 +666,17 @@ mod tests {
     }
 
     #[test]
+    fn reads_what_the_kernel_stopped_writing_to() {
+        let e = parse_mountinfo(
+            "64 42 8:1 / /data rw,noatime - ext4 /dev/sda1 ro,errors=remount-ro\n\
+             65 42 8:2 / /srv rw - ext4 /dev/sdb1 rw,emergency_ro\n\
+             66 42 8:3 / /home rw - ext4 /dev/sdc1 rw,errors=remount-ro\n",
+        );
+        let flags: Vec<_> = e.iter().map(|m| (m.super_ro, m.emergency)).collect();
+        assert_eq!(flags, [(true, false), (false, true), (false, false)]);
+    }
+
+    #[test]
     fn a_dead_filesystem_is_not_waited_for() {
         let mut s = Storage::default();
         let (_tx, rx) = mpsc::channel();
@@ -641,11 +694,17 @@ mod tests {
     #[test]
     fn an_error_is_not_a_healthy_answer() {
         let mut s = Storage::default();
-        s.last.insert("/dev/null/x".into(), (100, 10, 90));
+        let was = Sizes {
+            total: 100,
+            used: 10,
+            avail: 90,
+            ..Default::default()
+        };
+        s.last.insert("/dev/null/x".into(), was);
         let out = s.sizes(&["/dev/null/x".to_string()]);
         let a = &out["/dev/null/x"];
         assert!(a.stale && a.error.is_some() && !a.private);
-        assert_eq!(a.sizes, Some((100, 10, 90)));
+        assert_eq!(a.sizes, Some(was));
     }
 
     #[test]

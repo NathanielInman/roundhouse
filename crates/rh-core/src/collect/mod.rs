@@ -10,6 +10,7 @@ pub mod audio;
 pub mod conns;
 pub mod cpu;
 pub mod gpu;
+pub mod health;
 pub mod hwmon;
 pub mod net;
 pub mod path;
@@ -19,6 +20,7 @@ pub mod procfs;
 pub mod storage;
 pub mod stun;
 pub mod tunnel;
+pub mod units;
 
 use crate::config::Config;
 use crate::model::{AppUsage, Cpu, Disk, Host, Machine, Memory, Pressure, Snapshot};
@@ -82,6 +84,9 @@ pub struct Collector {
     storage: storage::Storage,
     disks: Vec<Disk>,
     disks_at: Option<Instant>,
+    arrays: Vec<crate::model::ArrayHealth>,
+    oom: health::Oom,
+    units: units::Watcher,
     apps: Vec<AppUsage>,
     ports: Vec<crate::model::Port>,
     ports_at: Option<Instant>,
@@ -119,6 +124,9 @@ impl Collector {
             storage: storage::Storage::default(),
             disks: vec![],
             disks_at: None,
+            arrays: vec![],
+            oom: health::Oom::default(),
+            units: units::Watcher::default(),
             apps: vec![],
             ports: vec![],
             ports_at: None,
@@ -247,6 +255,7 @@ impl Collector {
         // Storage: every sample while open, every 30 s for the lamp otherwise.
         if deep || self.disks_at.is_none_or(|t| t.elapsed() >= STORAGE_IDLE) {
             self.disks = self.storage.sample(&cfg.storage.hide, &temps.drives);
+            self.arrays = health::arrays("/sys".as_ref(), "/proc".as_ref());
             self.disks_at = Some(Instant::now());
         }
         // One walk over /proc serves memory and CPU by app.
@@ -285,6 +294,15 @@ impl Collector {
                 pressure,
                 gpus,
                 network,
+                health: crate::model::Health {
+                    oom_kills: self.oom.sample(),
+                    arrays: self.arrays.clone(),
+                    units: if cfg.lamp.units {
+                        self.units.sample(open)
+                    } else {
+                        vec![]
+                    },
+                },
                 times: self.times.iter().copied().collect(),
                 fans: temps
                     .fans

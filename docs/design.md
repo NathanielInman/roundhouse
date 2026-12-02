@@ -101,6 +101,9 @@ at once, so the drawer never opens on old data for long.
 | Tailscale | `GET /localapi/v0/status` on tailscaled's socket, when it exists, with a 2 s deadline: state, its addresses, peers online | with the way-out probes |
 | Public IP | a STUN binding request (RFC 5389) to each `network.stun` server over IPv4 from one socket, and to the first over IPv6, on a helper thread; the reply must carry our random transaction ID. Two servers seeing the same port means the NAT keeps one mapping per socket. Opt-in with `network.public_ip`. The drawer shows it only on the Network tab, as "hidden" until "Show public IP" is clicked, and hides it again after 15 s or when the drawer closes, so a screenshot or a shared screen does not give it away; `rh status` needs `--show-ip` (`--json` always carries it) | while open, at most once a minute |
 | Storage | `/proc/self/mountinfo` and `statvfs` | while open, else every 30 s |
+| Arrays | `/sys/block/md*/md/degraded`, `/sys/fs/btrfs/*/devinfo/*/{missing,error_stats}`, `/proc/spl/kstat/zfs/*/state` | with storage |
+| OOM kills | `oom_kill` in `/proc/vmstat` | every sample |
+| Failed units | `ListUnitsFiltered` on systemd over the system and session buses' sockets, spoken directly, with a 2 s deadline; units in systemd's `transient` directories and scopes are left out | on a helper thread, every 10 s open, 60 s closed |
 | Memory by app | `/proc/*/cgroup` and cgroup v2 files | while open only |
 | CPU by app | the same walk; each cgroup's `cpu.stat`, `cpu.weight`, `cpu.idle`, `cpu.max` and `cpu.pressure`; `/proc/<pid>/stat` for commands and for processes in a shared scope | while open, and while the CPU is within 3°C of its heads-up line |
 | Network by app | netlink `NETLINK_SOCK_DIAG` dumps (what `ss` reads, no privilege needed): TCP connections with `tcp_info`, connected UDP sockets; socket inodes to processes through `/proc/*/fd`, every 5 s or within 1 s while a busy socket has no known owner | while open only |
@@ -273,6 +276,11 @@ the drawer shows reasons as links to that tab.
 | Rule | Heads-up | Act |
 |---|---|---|
 | Filesystem use | `disk_warn` (85%), with under `disk_ample_gb` (200) GiB free | `disk_act` (95%) |
+| Inodes | `disk_warn` of them used, where the filesystem has a fixed number | `disk_act` |
+| Turned read-only | | a local filesystem read-only as a whole after having been writable, or in ext4's emergency read-only mode: what an error does to one |
+| Arrays | a btrfs filesystem with device errors logged | a degraded md array, a btrfs filesystem missing a device, a ZFS pool that is not `ONLINE` |
+| OOM kills | any in the last ten minutes | |
+| Failed units | a failed systemd unit, system or user, unless it is a one-off from `systemd-run` (`lamp.units = false` turns this off) | |
 | Drive temperature | `drive_temp_warn` (limit - 10°C) | `drive_temp_act` (limit) |
 | CPU temperature | `cpu_temp_warn` (limit - 10°C) | `cpu_temp_act` (limit) |
 | GPU temperature | `gpu_temp_warn` (limit - 10°C) | `gpu_temp_act` (limit) |
@@ -286,7 +294,7 @@ the drawer shows reasons as links to that tab.
 | Tailscale | tailscaled says `NeedsLogin` | |
 | Loud fans | a fan at `fan_loud_rpm` (1600) or a GPU fan at `fan_loud_pct` (60%), during a recording session only | |
 
-Read-only filesystems, stale shares and automount points never count.
+Other read-only filesystems, stale shares and automount points never count.
 
 A part that reports thermal throttling raises act at once: Intel's
 `package_throttle_count` rising between samples, or NVML's thermal slowdown
