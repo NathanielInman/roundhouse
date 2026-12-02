@@ -201,8 +201,8 @@ auto = false          # a recording app starts a recording session
 cards = ["Yeti X"]    # only these cards start one (empty: any, webcams too)
 ```
 
-A typo in the config falls back to the defaults and the drawer says what is
-wrong at the top. `~/.config/roundhouse/style.css` overrides any part of the
+A typo costs only the key it is in: the rest of the file applies, and the
+bar's tooltip, the top of the drawer and `rh doctor` say what is wrong. `~/.config/roundhouse/style.css` overrides any part of the
 look; redefining one of the `@define-color rh_*` tokens in
 [style.css](crates/rh-board/src/style.css) recolors everything that uses it.
 

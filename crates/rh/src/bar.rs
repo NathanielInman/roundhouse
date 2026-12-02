@@ -58,6 +58,12 @@ pub fn line(snap: &Snapshot, cfg: &Config) -> BarLine {
             rh_core::duration(snap.now - s.since)
         ));
     }
+    if let Some(e) = &snap.config_error {
+        tip.push(format!(
+            "Config problem: {}",
+            rh_core::config::first_problem(e)
+        ));
+    }
     tip.push(String::new());
     let t = &cfg.lamp;
     let mut cpu = format!("CPU {:.0}%", m.cpu.usage);
@@ -117,6 +123,20 @@ mod tests {
         assert_eq!(l.class, "calm");
         assert!(l.tooltip.starts_with("All calm"));
         assert!(l.tooltip.contains("CPU 0% · 54 / 95°C"));
+    }
+
+    #[test]
+    fn a_config_problem_reaches_the_tooltip() {
+        let s = Snapshot {
+            config_error: Some(
+                "lamp.disk_wran: unknown field `disk_wran`, expected one of `a`".into(),
+            ),
+            ..Default::default()
+        };
+        let l = line(&s, &Config::default());
+        assert!(l
+            .tooltip
+            .contains("Config problem: lamp.disk_wran: unknown field `disk_wran`\n"));
     }
 
     #[test]

@@ -62,6 +62,12 @@ flowchart LR
 | Recording session | `~/.local/state/roundhouse/session.json` | `ROUNDHOUSE_STATE_DIR` |
 | Drawer binary | `rh-board` next to `rh`, else on `PATH` | `ROUNDHOUSE_BOARD` |
 
+The config is read key by key. A key that does not exist, has the wrong type
+or a value that means nothing (`pin = "cpu.tmp"`) is left out and said in the
+bar's tooltip, the drawer and `rh doctor`; every other key applies. A file
+that is not TOML at all, such as one being edited, leaves a running daemon
+and drawer on the config they had.
+
 The runtime directory is mode 0700 and the socket 0600. The daemon holds
 `daemon.lock` (flock) while it runs, so two started at once (both bar modules
 after an upgrade) cannot both bind the socket: the second exits with status

@@ -508,7 +508,7 @@ fn sampler(shared: Shared) {
             let now_mtime = config_mtime();
             if now_mtime != mtime {
                 mtime = now_mtime;
-                let (cfg, err) = Config::load();
+                let (cfg, err) = Config::load_over(&st.cfg);
                 st.cfg = cfg;
                 st.cfg_error = err;
             }

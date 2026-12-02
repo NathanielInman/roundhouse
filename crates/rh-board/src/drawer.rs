@@ -911,7 +911,7 @@ impl Drawer {
             Msg::Event(Event::Quit) => std::process::exit(0),
             Msg::Restyle => {
                 crate::linux::apply_styles();
-                let (cfg, _) = Config::load();
+                let (cfg, _) = Config::load_over(&self.cfg.borrow());
                 self.stage
                     .set_geometry(cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
                 *self.cfg.borrow_mut() = cfg;
@@ -1069,8 +1069,7 @@ impl Drawer {
         });
         match &s.config_error {
             Some(e) => {
-                self.notice
-                    .set_label(&format!("Config problem, using defaults: {e}"));
+                self.notice.set_label(&format!("Config problem: {e}"));
                 self.notice.set_visible(true);
             }
             None => self.notice.set_visible(false),

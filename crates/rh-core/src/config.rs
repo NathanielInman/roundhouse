@@ -1,5 +1,6 @@
 //! `~/.config/roundhouse/config.toml`. Every key is optional; an empty or
-//! missing file gives a working drawer.
+//! missing file gives a working drawer, and a key that is wrong costs only
+//! itself.
 
 use crate::model::TempLimit;
 use serde::{Deserialize, Serialize};
@@ -291,22 +292,139 @@ pub struct SessionConfig {
     pub cards: Vec<String>,
 }
 
+/// The drawer's tabs.
+pub const TABS: [&str; 4] = ["machine", "storage", "network", "ports"];
+const PINS: [&str; 6] = ["none", "cpu", "cpu.temp", "memory", "gpu", "gpu.temp"];
+const UNITS: [&str; 2] = ["bytes", "bits"];
+const THEMES: [&str; 2] = ["waybar", "none"];
+
+/// What reading the config file found wrong, one line per problem.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Problems(pub Vec<String>);
+
+impl Problems {
+    /// Every problem, or `None` when the file is fine.
+    pub fn text(&self) -> Option<String> {
+        (!self.0.is_empty()).then(|| self.0.join("\n"))
+    }
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
         toml::from_str(text).map_err(|e| e.to_string())
     }
 
-    /// Loads the config file. A broken file falls back to the defaults and
-    /// returns the error, so the drawer still opens and can say what is wrong.
-    pub fn load() -> (Config, Option<String>) {
-        let path = crate::paths::config_file();
-        match std::fs::read_to_string(&path) {
-            Ok(text) => match Config::parse(&text) {
-                Ok(c) => (c, None),
-                Err(e) => (Config::default(), Some(format!("{}: {e}", path.display()))),
-            },
-            Err(_) => (Config::default(), None),
+    /// Reads a config key by key, so a typo costs the key it is in and not
+    /// the whole file. `None` when the text is not TOML at all.
+    pub fn read(text: &str) -> (Option<Config>, Problems) {
+        let mut problems = vec![];
+        let whole: toml::Table = match text.parse() {
+            Ok(t) => t,
+            Err(e) => return (None, Problems(vec![e.to_string().trim().to_string()])),
+        };
+        let cfg = match Config::parse(text) {
+            Ok(c) => c,
+            Err(_) => {
+                let mut good = toml::Table::new();
+                let mut cfg = Config::default();
+                let mut keep = |section: Option<&str>, key: &str, value: &toml::Value| {
+                    let mut next = good.clone();
+                    let name = match section {
+                        Some(s) => {
+                            let t = next
+                                .entry(s)
+                                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                            if let Some(t) = t.as_table_mut() {
+                                t.insert(key.into(), value.clone());
+                            }
+                            format!("{s}.{key}")
+                        }
+                        None => {
+                            next.insert(key.into(), value.clone());
+                            key.to_string()
+                        }
+                    };
+                    match next.clone().try_into::<Config>() {
+                        Ok(c) => {
+                            good = next;
+                            cfg = c;
+                        }
+                        Err(e) => problems.push(format!("{name}: {}", e.message())),
+                    }
+                };
+                for (section, v) in &whole {
+                    match v.as_table() {
+                        // An unknown section is one problem, not one per key.
+                        Some(t) if Config::parse(&format!("[{section:?}]")).is_ok() => {
+                            for (k, v) in t {
+                                keep(Some(section), k, v);
+                            }
+                        }
+                        _ => keep(None, section, v),
+                    }
+                }
+                cfg
+            }
+        };
+        problems.extend(cfg.check());
+        (Some(cfg), Problems(problems))
+    }
+
+    /// Values that parse but mean nothing.
+    fn check(&self) -> Vec<String> {
+        let mut out = vec![];
+        let mut one_of = |key: &str, value: &str, of: &[&str]| {
+            if !of.contains(&value) {
+                out.push(format!("{key}: `{value}` is not one of {}", of.join(", ")));
+            }
+        };
+        one_of("bar.pin", &self.bar.pin, &PINS);
+        one_of("network.units", &self.network.units, &UNITS);
+        one_of("theme.from", &self.theme.from, &THEMES);
+        for t in &self.drawer.tabs {
+            one_of("drawer.tabs", t, &TABS);
         }
+        if self.lamp.disk_warn > self.lamp.disk_act {
+            out.push(format!(
+                "lamp.disk_warn: {} is past disk_act ({}), so it never shows",
+                self.lamp.disk_warn, self.lamp.disk_act
+            ));
+        }
+        out
+    }
+
+    /// Loads the config file. What is wrong with it comes back too, so the
+    /// bar and the drawer can say so.
+    pub fn load() -> (Config, Option<String>) {
+        Config::load_over(&Config::default())
+    }
+
+    /// Like [`Config::load`], but a file that is not TOML (one being edited)
+    /// keeps `prev` rather than falling back to the defaults.
+    pub fn load_over(prev: &Config) -> (Config, Option<String>) {
+        let Ok(text) = std::fs::read_to_string(crate::paths::config_file()) else {
+            return (Config::default(), None);
+        };
+        let (cfg, problems) = Config::read(&text);
+        (cfg.unwrap_or_else(|| prev.clone()), problems.text())
+    }
+}
+
+/// The first config problem on one short line, for the bar's tooltip:
+/// "lamp.disk_wran: unknown field `disk_wran` (and 2 more)".
+pub fn first_problem(text: &str) -> String {
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default();
+    let first = first.split(", expected").next().unwrap_or(first);
+    // A syntax error is one problem drawn over several lines.
+    let more = if first.starts_with("TOML") {
+        0
+    } else {
+        lines.count()
+    };
+    match more {
+        0 => first.to_string(),
+        n => format!("{first} (and {n} more)"),
     }
 }
 
@@ -357,6 +475,51 @@ mod tests {
                 act: 80.0
             }
         );
+    }
+
+    #[test]
+    fn a_wrong_key_costs_only_itself() {
+        let (c, p) = Config::read(
+            "[lamp]\ndisk_warn = 10\ndisk_wran = 80\nattack = \"soon\"\n[bar]\npin = \"cpu\"\n[lmap]\na = 1\nb = 2\n",
+        );
+        let c = c.unwrap();
+        assert_eq!(c.lamp.disk_warn, 10.0);
+        assert_eq!(c.lamp.attack, 10.0);
+        assert_eq!(c.bar.pin, "cpu");
+        assert_eq!(p.0.len(), 3, "{p:?}");
+        let text = p.text().unwrap();
+        assert!(
+            text.contains("lamp.disk_wran: unknown field `disk_wran`"),
+            "{text}"
+        );
+        assert!(text.contains("lamp.attack: "), "{text}");
+        assert!(text.contains("lmap: unknown field"), "{text}");
+        assert!(first_problem(&text).ends_with("(and 2 more)"));
+        assert!(!first_problem(&text).contains("expected"));
+    }
+
+    #[test]
+    fn a_fine_config_has_no_problems() {
+        let (c, p) = Config::read("[drawer]\nwidth = 500\n");
+        assert_eq!(c.unwrap().drawer.width, 500.0);
+        assert_eq!(p.text(), None);
+        assert_eq!(Config::read("").1.text(), None);
+    }
+
+    #[test]
+    fn broken_toml_is_not_a_config() {
+        let (c, p) = Config::read("[lamp\ndisk_warn = 10\n");
+        assert!(c.is_none());
+        assert!(first_problem(&p.text().unwrap()).starts_with("TOML parse error"));
+    }
+
+    #[test]
+    fn values_that_mean_nothing_are_said() {
+        let (_, p) = Config::read(
+            "[bar]\npin = \"cpu.tmp\"\n[network]\nunits = \"bitz\"\n[drawer]\ntabs = [\"machine\", \"foo\"]\n[theme]\nfrom = \"nonsense\"\n[lamp]\ndisk_warn = 99\ndisk_act = 50\n",
+        );
+        assert_eq!(p.0.len(), 5, "{p:?}");
+        assert!(p.0[0].contains("`cpu.tmp` is not one of none, cpu"));
     }
 
     #[test]
