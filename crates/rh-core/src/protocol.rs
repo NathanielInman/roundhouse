@@ -20,7 +20,13 @@ pub enum SubKind {
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
     Ping,
-    Snapshot,
+    /// The latest snapshot. With `full`, a fresh one that also has what the
+    /// daemon otherwise collects only for an open drawer (apps, ports,
+    /// network by app).
+    Snapshot {
+        #[serde(default)]
+        full: bool,
+    },
     Subscribe {
         kind: SubKind,
     },
@@ -205,6 +211,8 @@ mod tests {
         assert_eq!(s, r#"{"cmd":"subscribe","kind":"bar"}"#);
         let s = serde_json::to_string(&Request::BoardVisible { visible: true }).unwrap();
         assert_eq!(s, r#"{"cmd":"board_visible","visible":true}"#);
+        let r: Request = serde_json::from_str(r#"{"cmd":"snapshot"}"#).unwrap();
+        assert_eq!(r, Request::Snapshot { full: false });
         let s = serde_json::to_string(&Request::Quit).unwrap();
         assert_eq!(s, r#"{"cmd":"quit"}"#);
     }

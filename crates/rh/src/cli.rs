@@ -355,8 +355,8 @@ fn bar() -> Result<i32> {
 }
 
 /// A snapshot from the daemon, or a fresh local one when it is not running.
-fn snapshot() -> (Snapshot, bool) {
-    if let Ok(r) = rh_core::protocol::request(&Request::Snapshot) {
+fn snapshot(full: bool) -> (Snapshot, bool) {
+    if let Ok(r) = rh_core::protocol::request(&Request::Snapshot { full }) {
         if let Some(s) = r.snapshot {
             if s.now > 0.0 {
                 return (*s, true);
@@ -365,9 +365,9 @@ fn snapshot() -> (Snapshot, bool) {
     }
     let (cfg, err) = Config::load();
     let mut c = rh_core::collect::Collector::new();
-    c.sample(true, &cfg);
+    c.sample(true, true, &cfg);
     std::thread::sleep(Duration::from_millis(400));
-    let mut s = c.sample(true, &cfg);
+    let mut s = c.sample(true, true, &cfg);
     s.lamp = rh_core::lamp::evaluate(&s, &cfg.lamp);
     s.config_error = err;
     (s, false)
@@ -450,7 +450,7 @@ fn session_line(s: &Snapshot) -> String {
 fn session(arg: Option<&str>) -> Result<i32> {
     let on = match arg {
         None => {
-            let (s, live) = snapshot();
+            let (s, live) = snapshot(false);
             if !live {
                 println!("off (the daemon is not running)");
             } else {
@@ -479,7 +479,7 @@ fn session(arg: Option<&str>) -> Result<i32> {
 }
 
 fn status(json: bool, show_ip: bool) -> Result<i32> {
-    let (s, _) = snapshot();
+    let (s, _) = snapshot(true);
     if json {
         println!("{}", serde_json::to_string_pretty(&s)?);
         return Ok(0);
@@ -1056,7 +1056,7 @@ fn doctor_setup() -> Result<i32> {
             "rh-board not next to rh; it must be on PATH",
         ),
     }
-    let (s, _) = snapshot();
+    let (s, _) = snapshot(false);
     check(
         s.machine.cpu.temp.is_some().then_some(true),
         "CPU temperature",

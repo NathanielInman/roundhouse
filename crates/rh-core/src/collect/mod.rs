@@ -116,9 +116,12 @@ impl Collector {
         }
     }
 
-    /// Takes one sample. `deep` is true while the drawer is open: it adds
-    /// memory by app and clock speeds, and refreshes storage every time.
-    pub fn sample(&mut self, deep: bool, cfg: &Config) -> Snapshot {
+    /// Takes one sample. `open` is true while the drawer is open: it probes
+    /// the way out more often, watches PipeWire and may ask for the public
+    /// address. `deep` (always on while open) adds memory, CPU and network by
+    /// app, ports and clock speeds, and refreshes storage every time.
+    pub fn sample(&mut self, open: bool, deep: bool, cfg: &Config) -> Snapshot {
+        let deep = deep || open;
         let host = Host {
             name: read_trim("/proc/sys/kernel/hostname").unwrap_or_else(|| "localhost".into()),
             os: read("/etc/os-release")
@@ -204,13 +207,13 @@ impl Collector {
         } else {
             vec![]
         };
-        let mut network = self.net.sample(deep, &stun);
+        let mut network = self.net.sample(open, &stun);
         let plan = path::Plan {
             internet: cfg.network.internet_check,
             host: cfg.network.probe_host.clone(),
             name: cfg.network.probe_name.clone(),
         };
-        let (probed, route, [gateway, internet, dns], tailscale) = self.path.sample(deep, plan);
+        let (probed, route, [gateway, internet, dns], tailscale) = self.path.sample(open, plan);
         network.probed = probed;
         network.tailscale = tailscale;
         network.route = route;
@@ -244,7 +247,7 @@ impl Collector {
         }
 
         let mut audio = audio::scan();
-        audio.graph = self.pipewire.sample(deep || self.watch_audio);
+        audio.graph = self.pipewire.sample(open || self.watch_audio);
 
         let now = crate::now();
         if self.times.len() == HISTORY {

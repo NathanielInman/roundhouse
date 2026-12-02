@@ -173,6 +173,21 @@ fn answers_and_feeds_the_bar() {
     assert!(line["tooltip"].as_str().unwrap().contains("Memory"));
 }
 
+/// `rh status` with the drawer closed prints what the drawer would show.
+#[test]
+fn a_full_snapshot_has_what_an_open_drawer_gets() {
+    let d = Daemon::start("full");
+    let s = d.request(r#"{"cmd":"snapshot","full":true}"#);
+    let apps = |s: &Value| s["snapshot"]["apps"].as_array().map_or(0, Vec::len);
+    assert!(apps(&s) > 0, "{s}");
+    // The next tick goes back to the lamp's inputs.
+    let start = Instant::now();
+    while apps(&d.request(r#"{"cmd":"snapshot"}"#)) > 0 {
+        assert!(start.elapsed() < Duration::from_secs(10), "stayed deep");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 #[test]
 fn toggles_reach_the_drawer() {
     let d = Daemon::start("board");

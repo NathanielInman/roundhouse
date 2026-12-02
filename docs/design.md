@@ -111,6 +111,12 @@ panics the daemon exits with status 101 instead of staying up with a frozen
 lamp; systemd or the bar starts a fresh one. A panic in the PipeWire watcher
 counts as a lost connection.
 
+`rh status` asks for a `full` snapshot: with the drawer closed, the sampler
+takes two deep samples 400 ms apart (rates are the difference between two)
+and goes back to the lamp's inputs. It adds what an open drawer collects by
+app and the ports, but does not ask STUN servers, probe the way out sooner or
+bind PipeWire's profiler.
+
 Sparklines keep the last 60 samples, and `machine.times` says when each was
 taken. The drawer draws them against time over the last minute, so the
 five-second samples from while it was closed sit five seconds apart, not one
@@ -447,7 +453,7 @@ request.
 
 ```json
 {"cmd":"ping"}
-{"cmd":"snapshot"}
+{"cmd":"snapshot","full":false}
 {"cmd":"toggle","anchor":{"monitor":"DP-2","edge":"bottom","x":2310,"y":1428,"width":2560,"height":1440,"reserved":[0,0,0,24],"center":false},"tab":"storage"}
 {"cmd":"show","anchor":null}
 {"cmd":"hide"}

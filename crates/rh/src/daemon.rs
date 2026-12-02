@@ -36,6 +36,10 @@ struct State {
     auto: AutoSession,
     /// Take a sample now rather than at the next tick.
     wake: bool,
+    /// Deep samples still owed to `rh status` with the drawer closed.
+    deep: u32,
+    /// Deep samples taken so far.
+    deep_done: u64,
     /// Other machines' lamps, kept by their own thread.
     remotes: Vec<rh_core::model::RemoteHost>,
     bar_line: String,
@@ -307,8 +311,11 @@ fn handle(shared: Shared, stream: Stream) {
                 );
                 retire(&mut lock.lock().unwrap());
             }
-            Request::Snapshot => {
-                let st = lock.lock().unwrap();
+            Request::Snapshot { full } => {
+                let mut st = lock.lock().unwrap();
+                if full && !st.visible {
+                    st = full_sample(st, cv);
+                }
                 Reply {
                     snapshot: Some(Box::new(st.snap.clone())),
                     ..Reply::ok()
@@ -391,6 +398,25 @@ fn handle(shared: Shared, stream: Stream) {
             return;
         }
     }
+}
+
+/// Rates are the difference between two samples, so a full snapshot takes
+/// two deep ones, this far apart.
+const DEEP_GAP: Duration = Duration::from_millis(400);
+
+/// Has the sampler take the two deep samples a full snapshot needs and waits
+/// for them, for at most 3 s.
+fn full_sample<'a>(
+    mut st: std::sync::MutexGuard<'a, State>,
+    cv: &Condvar,
+) -> std::sync::MutexGuard<'a, State> {
+    let want = st.deep_done + 2;
+    st.deep = 2;
+    st.wake = true;
+    cv.notify_all();
+    cv.wait_timeout_while(st, Duration::from_secs(3), |s| s.deep_done < want)
+        .unwrap()
+        .0
 }
 
 /// Asks each machine in `remote.hosts` for its lamp, every 5 s while the
@@ -501,7 +527,7 @@ fn sampler(shared: Shared) {
         if cfg!(debug_assertions) && std::env::var_os("ROUNDHOUSE_TEST_PANIC").is_some() {
             panic!("asked to by ROUNDHOUSE_TEST_PANIC");
         }
-        let (cfg, cfg_error, visible, watch, remotes) = {
+        let (cfg, cfg_error, visible, deep, watch, remotes) = {
             let mut st = lock.lock().unwrap();
             // An upgrade that replaced this binary is noticed here, within a
             // tick, and the old daemon retires instead of serving old code.
@@ -520,13 +546,14 @@ fn sampler(shared: Shared) {
                 st.cfg.clone(),
                 st.cfg_error.clone(),
                 st.visible,
+                st.deep > 0,
                 st.session().is_some(),
                 st.remotes.clone(),
             )
         };
 
         collector.watch_audio = watch;
-        let mut snap = collector.sample(visible, &cfg);
+        let mut snap = collector.sample(visible, deep, &cfg);
         let session = {
             let mut st = lock.lock().unwrap();
             if cfg.session.auto {
@@ -549,6 +576,11 @@ fn sampler(shared: Shared) {
 
         let mut st = lock.lock().unwrap();
         st.snap = snap;
+        if deep || visible {
+            st.deep = st.deep.saturating_sub(1);
+            st.deep_done += 1;
+            cv.notify_all();
+        }
         broadcast(&mut st.boards, &ev);
         if bar != st.bar_line {
             st.bar_line = bar.clone();
@@ -557,13 +589,22 @@ fn sampler(shared: Shared) {
         // Sleep until the next tick, or until the drawer opens or closes.
         let every = if st.visible { OPEN_EVERY } else { CLOSED_EVERY };
         let now = Instant::now();
-        due = if st.visible != was_visible { now } else { due } + every;
+        if st.visible != was_visible {
+            due = now + every;
+        } else if due <= now {
+            due += every;
+        }
+        // Else something woke this sample early, and the tick is still due.
         if due < now {
             // Fell behind (a suspend, a slow share): start over from now.
             due = now + every;
         }
         was_visible = st.visible;
-        let wait = due - now;
+        let wait = if st.deep > 0 {
+            DEEP_GAP.min(due - now)
+        } else {
+            due - now
+        };
         let _ = cv
             .wait_timeout_while(st, wait, |s| s.visible == was_visible && !s.wake)
             .unwrap();
@@ -600,6 +641,8 @@ pub fn run() -> anyhow::Result<i32> {
             auto: AutoSession::default(),
             remotes: vec![],
             wake: false,
+            deep: 0,
+            deep_done: 0,
         }),
         Condvar::new(),
     ));
