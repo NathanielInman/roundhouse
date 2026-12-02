@@ -157,7 +157,8 @@ the bar can color it:
 ```
 
 In the drawer, <kbd>1</kbd>-<kbd>4</kbd> or <kbd>Tab</kbd> switch tabs, and
-<kbd>Esc</kbd> or a click outside closes it.
+<kbd>Esc</kbd> or a click outside closes it (on Hyprland the click still lands
+where you aimed it).
 
 ## Config
 

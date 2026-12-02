@@ -47,7 +47,7 @@ flowchart LR
 | [`bar-anchor`](https://github.com/NathanielInman/bar-anchor) | Anchoring and panel placement, shared by the waybar apps and pinned by tag in the root `Cargo.toml`. |
 | `rh-core` | Collectors, the snapshot model, lamp rules, config, the socket protocol and the waybar reader. No UI. |
 | `rh` | The `rh` binary: daemon, CLI and waybar module. |
-| `rh-board` | The Linux drawer: GTK4 on `gtk4-layer-shell`, overlay layer, keyboard exclusive while open. |
+| `rh-board` | The Linux drawer: GTK4 on `gtk4-layer-shell`, overlay layer, holds the keyboard while open (`bar_anchor::outside`). |
 
 ## Paths
 
@@ -436,8 +436,18 @@ compositor from `HYPRLAND_INSTANCE_SIGNATURE`, `NIRI_SOCKET` or `SWAYSOCK`):
 The drawer covers the monitor with a transparent layer surface and places
 the panel next to the bar's edge, centered on the click and clamped to the
 screen (`bar_anchor::place`). The open spring scales from the click point.
-Tiles follow with a stagger. Clicking outside the panel closes it. Under
-another compositor, or with `--center`, the panel opens centered.
+Tiles follow with a stagger. Under another compositor, or with `--center`,
+the panel opens centered.
+
+A click anywhere outside the panel, on any monitor, closes the drawer and
+still lands where it was aimed (`bar_anchor::outside`). The surface takes the
+pointer on the panel only; while the drawer is open Hyprland binds the mouse
+buttons to a non-consuming event, which reports presses elsewhere, and closing
+gives up the keyboard and the pointer before the close animation. A press on
+the bar icon closes the drawer, and the toggle the bar then sends for that
+press is dropped unless it asks for another tab. Without Hyprland's Lua config
+(0.55) the surface takes the pointer everywhere: a click on its own monitor
+closes it and is spent.
 
 ## Theme
 

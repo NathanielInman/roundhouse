@@ -3,10 +3,11 @@
 use crate::anim::{Motion, Spring};
 use crate::stage::Stage;
 use crate::widgets::{label, Cores, RowData, Rows, Tile};
+use bar_anchor::outside::Outside;
 use bar_anchor::Anchor;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use gtk4_layer_shell::{Edge as LsEdge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{Edge as LsEdge, Layer, LayerShell};
 use rh_core::config::{first_problem, Config};
 use rh_core::model::{DiskKind, Level, Snapshot, TempLimit};
 use rh_core::protocol::{Event, Request};
@@ -103,6 +104,8 @@ pub struct Drawer {
     /// Itself, for handlers created while rendering.
     me: RefCell<std::rc::Weak<Drawer>>,
     window: gtk::ApplicationWindow,
+    /// Closes the drawer on an outside press, which still lands.
+    outside: Rc<Outside>,
     stage: Stage,
     spring: Spring,
     visible: Cell<bool>,
@@ -574,7 +577,6 @@ impl Drawer {
             window.set_anchor(e, true);
         }
         window.set_exclusive_zone(0);
-        window.set_keyboard_mode(KeyboardMode::Exclusive);
 
         // ---- header
         let lamp = label("\u{25cf}", &["lamp", "calm"]);
@@ -817,9 +819,11 @@ impl Drawer {
         window.set_child(Some(&stage));
 
         let first = order.first().cloned().unwrap_or_else(|| "machine".into());
+        let outside = Outside::new(&window, "roundhouse");
         let d = Rc::new(Drawer {
             me: RefCell::new(std::rc::Weak::new()),
             window,
+            outside,
             stage,
             spring,
             visible: Cell::new(false),
@@ -853,8 +857,19 @@ impl Drawer {
                     d.hide();
                 }
             });
-            let s = d.spring.clone();
-            d.stage.connect_placed(move |(x, y)| s.set_origin(x, y));
+            let w = Rc::downgrade(&d);
+            d.outside.connect(move || {
+                if let Some(d) = w.upgrade() {
+                    d.hide();
+                }
+            });
+            let w = Rc::downgrade(&d);
+            d.stage.connect_placed(move |(x, y)| {
+                if let Some(d) = w.upgrade() {
+                    d.spring.set_origin(x, y);
+                    d.outside.placed(d.stage.rect());
+                }
+            });
         }
         for (id, b) in &d.tabs {
             let w = Rc::downgrade(&d);
@@ -931,9 +946,10 @@ impl Drawer {
             }
             Msg::Event(Event::Show { anchor, tab }) => self.show(anchor, tab),
             Msg::Event(Event::Toggle { anchor, tab }) => {
-                if self.visible.get() && tab.as_ref().is_none_or(|t| *t == *self.tab.borrow()) {
+                let same = tab.as_ref().is_none_or(|t| *t == *self.tab.borrow());
+                if self.visible.get() && same {
                     self.hide();
-                } else {
+                } else if !(self.outside.swallow_toggle() && same) {
                     self.show(anchor, tab);
                 }
             }
@@ -1028,6 +1044,7 @@ impl Drawer {
     }
 
     fn show(self: &Rc<Self>, anchor: Option<Anchor>, tab: Option<String>) {
+        self.outside.opened();
         if let Some(name) = anchor.as_ref().and_then(|a| a.monitor.clone()) {
             if let Some(m) = find_monitor(&name) {
                 self.window.set_monitor(Some(&m));
@@ -1080,6 +1097,7 @@ impl Drawer {
         if !self.visible.replace(false) {
             return;
         }
+        self.outside.closing();
         self.ip_shown.set(false);
         self.machine.reason_order.borrow_mut().clear();
         let w = Rc::downgrade(self);
