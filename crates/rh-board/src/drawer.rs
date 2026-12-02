@@ -350,7 +350,7 @@ fn app_rows(s: &Snapshot, units: &str, limit: usize) -> Vec<RowData> {
 
 /// The way out, hop by hop: route, router, internet, DNS.
 /// `show_ip` reveals the public address; otherwise it reads "hidden".
-fn path_rows(n: &rh_core::model::Network, show_ip: bool) -> Vec<RowData> {
+fn path_rows(n: &rh_core::model::Network, show_ip: bool, units: &str) -> Vec<RowData> {
     let mut rows = vec![];
     let hop = |name: &str, r: &rh_core::model::Reach, detail: String| {
         let (right, class) = match (r.ok, r.ms) {
@@ -433,11 +433,7 @@ fn path_rows(n: &rh_core::model::Network, show_ip: bool) -> Vec<RowData> {
                 None => t.kind.clone(),
             },
             right: if t.up {
-                format!(
-                    "↓ {} ↑ {}",
-                    rh_core::collect::net::rate(t.down),
-                    rh_core::collect::net::rate(t.up_rate)
-                )
+                both_ways(t.down, t.up_rate, units)
             } else {
                 "down".into()
             },
@@ -1437,7 +1433,7 @@ impl Drawer {
         let n = &s.machine.network;
         let has_ip = n.public_ip.is_some() || n.public_ipv6.is_some();
         let shown = self.ip_shown.get();
-        self.network.path.set(&path_rows(n, shown));
+        self.network.path.set(&path_rows(n, shown, units));
         self.network.ip_button.set_visible(has_ip);
         self.network.ip_button.set_label(if shown {
             "Hide public IP"
