@@ -4,6 +4,8 @@
 
 use crate::model::TempLimit;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -318,9 +320,54 @@ impl Problems {
     }
 }
 
+/// Formats a TOML parse error using only its line, column and message (never
+/// echoing the raw source line, which can contain `remote.token`).
+fn format_toml_error(text: &str, err: &toml::de::Error) -> String {
+    let Some(span) = err.span() else {
+        return format!("TOML parse error: {}", crate::printable(err.message()));
+    };
+    let mut safe = span.start.min(text.len());
+    while safe > 0 && !text.is_char_boundary(safe) {
+        safe -= 1;
+    }
+    let prefix = &text[..safe];
+    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
+    let line_start = prefix.rfind('\n').map_or(0, |i| i + 1);
+    let col = text[line_start..safe].chars().count() + 1;
+    let line_end = text[line_start..]
+        .find('\n')
+        .map_or(text.len(), |i| line_start + i);
+    let source_line = &text[line_start..line_end];
+    if source_line.to_ascii_lowercase().contains("token") {
+        return format!(
+            "TOML parse error at line {line}, column {col}: invalid value for token (must be a quoted string)"
+        );
+    }
+    format!(
+        "TOML parse error at line {line}, column {col}: {}",
+        crate::printable(err.message())
+    )
+}
+
+fn insert_at(table: &mut toml::Table, section: Option<&str>, key: &str, value: toml::Value) {
+    match section {
+        Some(s) => {
+            let t = table
+                .entry(s)
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            if let Some(t) = t.as_table_mut() {
+                t.insert(key.into(), value);
+            }
+        }
+        None => {
+            table.insert(key.into(), value);
+        }
+    }
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Config, String> {
-        toml::from_str(text).map_err(|e| e.to_string())
+        toml::from_str(text).map_err(|e| format_toml_error(text, &e))
     }
 
     /// Reads a config key by key, so a typo costs the key it is in and not
@@ -329,36 +376,109 @@ impl Config {
         let mut problems = vec![];
         let whole: toml::Table = match text.parse() {
             Ok(t) => t,
-            Err(e) => return (None, Problems(vec![e.to_string().trim().to_string()])),
+            Err(e) => return (None, Problems(vec![format_toml_error(text, &e)])),
         };
-        let cfg = match Config::parse(text) {
+        let mut cfg = match Config::parse(text) {
             Ok(c) => c,
             Err(_) => {
                 let mut good = toml::Table::new();
                 let mut cfg = Config::default();
                 let mut keep = |section: Option<&str>, key: &str, value: &toml::Value| {
                     let mut next = good.clone();
+                    insert_at(&mut next, section, key, value.clone());
                     let name = match section {
-                        Some(s) => {
-                            let t = next
-                                .entry(s)
-                                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-                            if let Some(t) = t.as_table_mut() {
-                                t.insert(key.into(), value.clone());
-                            }
-                            format!("{s}.{key}")
-                        }
-                        None => {
-                            next.insert(key.into(), value.clone());
-                            key.to_string()
-                        }
+                        Some(s) => format!("{s}.{key}"),
+                        None => key.to_string(),
                     };
+                    let is_secret = key == "token" || name.ends_with(".token");
                     match next.clone().try_into::<Config>() {
                         Ok(c) => {
                             good = next;
                             cfg = c;
                         }
-                        Err(e) => problems.push(format!("{name}: {}", e.message())),
+                        Err(e) => {
+                            if !is_secret {
+                                if let Some(items) =
+                                    value.as_array().filter(|a| a.iter().any(|it| it.is_table()))
+                                {
+                                    let mut kept = Vec::new();
+                                    for (idx, item) in items.iter().enumerate() {
+                                        let Some(tbl) = item.as_table() else {
+                                            problems
+                                                .push(format!("{name}[{idx}]: expected a table"));
+                                            continue;
+                                        };
+                                        let mut one = good.clone();
+                                        insert_at(
+                                            &mut one,
+                                            section,
+                                            key,
+                                            toml::Value::Array(vec![item.clone()]),
+                                        );
+                                        if one.try_into::<Config>().is_ok() {
+                                            kept.push(item.clone());
+                                            continue;
+                                        }
+                                        let mut elem = toml::Table::new();
+                                        for (fk, fv) in tbl {
+                                            let mut cand = elem.clone();
+                                            cand.insert(fk.clone(), fv.clone());
+                                            let mut probe = good.clone();
+                                            insert_at(
+                                                &mut probe,
+                                                section,
+                                                key,
+                                                toml::Value::Array(vec![toml::Value::Table(cand.clone())]),
+                                            );
+                                            match probe.try_into::<Config>() {
+                                                Ok(_) => elem = cand,
+                                                Err(fe) => {
+                                                    if fk == "token" {
+                                                        problems.push(format!(
+                                                            "{name}[{idx}].{fk}: must be a quoted string"
+                                                        ));
+                                                    } else {
+                                                        problems.push(format!(
+                                                            "{name}[{idx}].{fk}: {}",
+                                                            crate::printable(fe.message())
+                                                        ));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        let mut check = good.clone();
+                                        insert_at(
+                                            &mut check,
+                                            section,
+                                            key,
+                                            toml::Value::Array(vec![toml::Value::Table(elem.clone())]),
+                                        );
+                                        if check.try_into::<Config>().is_ok() {
+                                            kept.push(toml::Value::Table(elem));
+                                        }
+                                    }
+                                    if !kept.is_empty() {
+                                        let mut next_arr = good.clone();
+                                        insert_at(
+                                            &mut next_arr,
+                                            section,
+                                            key,
+                                            toml::Value::Array(kept),
+                                        );
+                                        if let Ok(c) = next_arr.clone().try_into::<Config>() {
+                                            good = next_arr;
+                                            cfg = c;
+                                        }
+                                    }
+                                    return;
+                                }
+                            }
+                            if is_secret {
+                                problems.push(format!("{name}: must be a quoted string"));
+                            } else {
+                                problems.push(format!("{name}: {}", crate::printable(e.message())));
+                            }
+                        }
                     }
                 };
                 for (section, v) in &whole {
@@ -379,19 +499,50 @@ impl Config {
         (Some(cfg), Problems(problems))
     }
 
-    /// Values that parse but mean nothing.
-    fn check(&self) -> Vec<String> {
+    /// Values that parse but mean nothing, leaving out bad values so every
+    /// field matches what the config claims.
+    fn check(&mut self) -> Vec<String> {
         let mut out = vec![];
-        let mut one_of = |key: &str, value: &str, of: &[&str]| {
-            if !of.contains(&value) {
-                out.push(format!("{key}: `{value}` is not one of {}", of.join(", ")));
+        let mut one_of = |key: &str, value: &mut String, default: &str, of: &[&str]| {
+            if !of.contains(&value.as_str()) {
+                out.push(format!(
+                    "{key}: `{}` is not one of {}",
+                    crate::printable(value),
+                    of.join(", ")
+                ));
+                *value = default.to_string();
             }
         };
-        one_of("bar.pin", &self.bar.pin, &PINS);
-        one_of("network.units", &self.network.units, &UNITS);
-        one_of("theme.from", &self.theme.from, &THEMES);
-        for t in &self.drawer.tabs {
-            one_of("drawer.tabs", t, &TABS);
+        one_of("bar.pin", &mut self.bar.pin, &BarConfig::default().pin, &PINS);
+        one_of(
+            "network.units",
+            &mut self.network.units,
+            &NetworkConfig::default().units,
+            &UNITS,
+        );
+        one_of(
+            "theme.from",
+            &mut self.theme.from,
+            &ThemeConfig::default().from,
+            &THEMES,
+        );
+        if !self.drawer.tabs.is_empty() {
+            let mut valid = Vec::with_capacity(self.drawer.tabs.len());
+            for t in &self.drawer.tabs {
+                if TABS.contains(&t.as_str()) {
+                    valid.push(t.clone());
+                } else {
+                    out.push(format!(
+                        "drawer.tabs: `{}` is not one of {}",
+                        crate::printable(t),
+                        TABS.join(", ")
+                    ));
+                }
+            }
+            if valid.is_empty() {
+                valid = DrawerConfig::default().tabs;
+            }
+            self.drawer.tabs = valid;
         }
         if self.lamp.disk_warn > self.lamp.disk_act {
             out.push(format!(
@@ -399,6 +550,35 @@ impl Config {
                 self.lamp.disk_warn, self.lamp.disk_act
             ));
         }
+        if let Some(l) = &self.remote.listen {
+            if let Err(e) = crate::remote::listen_addr(l) {
+                out.push(e);
+            }
+        }
+        let mut seen_hosts = HashSet::new();
+        let mut kept_hosts = Vec::with_capacity(self.remote.hosts.len());
+        for h in std::mem::take(&mut self.remote.hosts) {
+            if h.name.trim().is_empty() {
+                out.push("remote.hosts: a host has an empty name (left out)".into());
+                continue;
+            }
+            if h.addr.trim().is_empty() {
+                out.push(format!(
+                    "remote.hosts.{}: addr is empty (left out)",
+                    crate::printable(&h.name)
+                ));
+                continue;
+            }
+            if !seen_hosts.insert(h.name.clone()) {
+                out.push(format!(
+                    "remote.hosts.{}: duplicate host name (left out)",
+                    crate::printable(&h.name)
+                ));
+                continue;
+            }
+            kept_hosts.push(h);
+        }
+        self.remote.hosts = kept_hosts;
         out
     }
 
@@ -408,11 +588,27 @@ impl Config {
         Config::load_over(&Config::default())
     }
 
-    /// Like [`Config::load`], but a file that is not TOML (one being edited)
+    /// Like [`Config::load`], but a file that is not TOML or cannot be read
     /// keeps `prev` rather than falling back to the defaults.
     pub fn load_over(prev: &Config) -> (Config, Option<String>) {
-        let Ok(text) = std::fs::read_to_string(crate::paths::config_file()) else {
-            return (Config::default(), None);
+        Config::load_over_path(&crate::paths::config_file(), prev)
+    }
+
+    pub fn load_over_path(path: &Path, prev: &Config) -> (Config, Option<String>) {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (Config::default(), None);
+            }
+            Err(e) => {
+                return (
+                    prev.clone(),
+                    Some(format!(
+                        "cannot read config: {}",
+                        crate::printable(&e.to_string())
+                    )),
+                );
+            }
         };
         let (cfg, problems) = Config::read(&text);
         (cfg.unwrap_or_else(|| prev.clone()), problems.text())
@@ -423,8 +619,8 @@ impl Config {
 /// "lamp.disk_wran: unknown field `disk_wran` (and 2 more)".
 pub fn first_problem(text: &str) -> String {
     let mut lines = text.lines();
-    let first = lines.next().unwrap_or_default();
-    let first = first.split(", expected").next().unwrap_or(first);
+    let first = crate::printable(lines.next().unwrap_or_default());
+    let first = first.split(", expected").next().unwrap_or(&first);
     // A syntax error is one problem drawn over several lines.
     let more = if first.starts_with("TOML") {
         0
@@ -534,5 +730,73 @@ mod tests {
     #[test]
     fn typos_are_errors() {
         assert!(Config::parse("[bar]\npinn = \"cpu\"\n").is_err());
+    }
+
+    #[test]
+    fn token_is_never_leaked_in_errors() {
+        let (_, p) = Config::read("[remote]\ntoken = hunter2-secret\n");
+        let text = p.text().unwrap();
+        assert!(!text.contains("hunter2-secret"), "{text}");
+        assert!(text.contains("token"), "{text}");
+
+        let (_, p) = Config::read("[remote]\ntoken = 123456789\n");
+        let text = p.text().unwrap();
+        assert!(!text.contains("123456789"), "{text}");
+        assert!(text.contains("must be a quoted string"), "{text}");
+
+        let (_, p) = Config::read(
+            "[[remote.hosts]]\nname = \"rime\"\naddr = \"10.0.0.1\"\ntoken = 987654321\n",
+        );
+        let text = p.text().unwrap();
+        assert!(!text.contains("987654321"), "{text}");
+        assert!(text.contains("must be a quoted string"), "{text}");
+    }
+
+    #[test]
+    fn host_typo_keeps_other_hosts_and_valid_fields() {
+        let (c, p) = Config::read(
+            "[[remote.hosts]]\nname = \"a\"\naddr = \"10.0.0.1\"\ntoken = \"t1\"\n\n[[remote.hosts]]\nname = \"b\"\naddr = \"10.0.0.2\"\ntoken = \"t2\"\nsleps = true\n",
+        );
+        let c = c.unwrap();
+        assert_eq!(c.remote.hosts.len(), 2);
+        assert_eq!(c.remote.hosts[0].name, "a");
+        assert_eq!(c.remote.hosts[1].name, "b");
+        assert!(!c.remote.hosts[1].sleeps);
+        let text = p.text().unwrap();
+        assert!(text.contains("remote.hosts[1].sleps"), "{text}");
+    }
+
+    #[test]
+    fn invalid_enum_values_reset_to_defaults_and_bad_hosts_are_dropped() {
+        let (c, p) = Config::read(
+            "[bar]\npin = \"bogus\"\n[theme]\nfrom = \"Waybar\"\n[drawer]\ntabs = [\"machine\", \"foo\"]\n[[remote.hosts]]\nname = \"\"\naddr = \"10.0.0.1\"\n[[remote.hosts]]\nname = \"a\"\naddr = \"10.0.0.2\"\n[[remote.hosts]]\nname = \"a\"\naddr = \"10.0.0.3\"\n",
+        );
+        let c = c.unwrap();
+        assert_eq!(c.bar.pin, "none");
+        assert_eq!(c.theme.from, "waybar");
+        assert_eq!(c.drawer.tabs, vec!["machine".to_string()]);
+        assert_eq!(c.remote.hosts.len(), 1);
+        assert_eq!(c.remote.hosts[0].addr, "10.0.0.2");
+        assert!(p.0.len() >= 5, "{p:?}");
+    }
+
+    #[test]
+    fn unreadable_config_keeps_previous_and_reports_error() {
+        let root = std::env::temp_dir().join(format!("rh-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("config.toml");
+        std::fs::write(&file, b"# comment \xe9\n[bar]\npin = \"cpu\"\n").unwrap();
+        let mut prev = Config::default();
+        prev.bar.pin = "memory".into();
+        let (cfg, err) = Config::load_over_path(&file, &prev);
+        assert_eq!(cfg.bar.pin, "memory");
+        assert!(err.as_deref().is_some_and(|e| e.contains("cannot read config")));
+
+        // Missing file resets to defaults with no error.
+        let (cfg, err) = Config::load_over_path(&root.join("missing.toml"), &prev);
+        assert_eq!(cfg, Config::default());
+        assert_eq!(err, None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

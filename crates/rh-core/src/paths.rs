@@ -2,7 +2,8 @@
 //! environment variable, which tests and development builds use to stay away
 //! from an installed copy.
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 pub fn home() -> PathBuf {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
@@ -167,6 +168,92 @@ pub fn exe_replaced() -> bool {
     std::fs::read_link("/proc/self/exe").is_ok_and(|p| split_deleted(&p).1)
 }
 
+/// Creates a state directory with mode `0700` on Unix.
+pub fn ensure_state_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
+    }
+}
+
+/// Opens a state or log file for appending with mode `0600` on Unix, creating
+/// its parent directory with mode `0700`.
+pub fn open_private_append(path: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        ensure_state_dir(dir)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        Ok(f)
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    }
+}
+
+/// Atomically writes `bytes` to `path` via a sibling temporary file with mode
+/// `0600` (and parent `0700`) on Unix.
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        ensure_state_dir(dir)?;
+    }
+    let tmp = path.with_extension(format!("new.{}", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        #[cfg(unix)]
+        let mut f = {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let f = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&tmp)?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            f
+        };
+        #[cfg(not(unix))]
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.flush()
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +277,29 @@ mod tests {
         // The test binary itself was not replaced.
         assert!(!exe_replaced());
         assert!(exe().is_some_and(|e| !e.to_string_lossy().ends_with(DELETED)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_state_files_restrict_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("rh-paths-priv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let state = root.join("state");
+        let p1 = state.join("acks.json");
+        write_private(&p1, b"[]").unwrap();
+        let dir_mode = std::fs::metadata(&state).unwrap().permissions().mode() & 0o777;
+        let file_mode = std::fs::metadata(&p1).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(file_mode, 0o600);
+
+        let p2 = state.join("history.jsonl");
+        let mut f = open_private_append(&p2).unwrap();
+        f.write_all(b"{}\n").unwrap();
+        assert_eq!(
+            std::fs::metadata(&p2).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

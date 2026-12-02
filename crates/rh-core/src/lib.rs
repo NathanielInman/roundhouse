@@ -92,6 +92,73 @@ pub fn parse_span(s: &str) -> Option<f64> {
     Some(n * mult)
 }
 
+/// Strips terminal escape sequences (CSI/OSC) and replaces or drops control
+/// characters so untrusted text (process names, mount points, remote peers)
+/// cannot inject terminal controls or forge output lines.
+pub fn printable(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        if c == '\x1b' {
+            rest = &rest[1..];
+            if rest.starts_with('[') {
+                rest = &rest[1..];
+                while rest.as_bytes().first().is_some_and(|b| (0x30..=0x3f).contains(b)) {
+                    rest = &rest[1..];
+                }
+                while rest.as_bytes().first().is_some_and(|b| (0x20..=0x2f).contains(b)) {
+                    rest = &rest[1..];
+                }
+                if rest.as_bytes().first().is_some_and(|b| (0x40..=0x7e).contains(b)) {
+                    rest = &rest[1..];
+                }
+            } else if rest.starts_with(']') {
+                rest = &rest[1..];
+                while let Some(ch) = rest.chars().next() {
+                    if ch == '\x07' {
+                        rest = &rest[1..];
+                        break;
+                    }
+                    if rest.starts_with("\x1b\\") {
+                        rest = &rest[2..];
+                        break;
+                    }
+                    rest = &rest[ch.len_utf8()..];
+                }
+            }
+            continue;
+        }
+        if c == '\u{9b}' {
+            rest = &rest[c.len_utf8()..];
+            while rest.as_bytes().first().is_some_and(|b| (0x30..=0x3f).contains(b)) {
+                rest = &rest[1..];
+            }
+            while rest.as_bytes().first().is_some_and(|b| (0x20..=0x2f).contains(b)) {
+                rest = &rest[1..];
+            }
+            if rest.as_bytes().first().is_some_and(|b| (0x40..=0x7e).contains(b)) {
+                rest = &rest[1..];
+            }
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        if matches!(c, '\n' | '\r' | '\t') {
+            out.push(' ');
+        } else if !c.is_control() {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Truncates `s` to at most `max` Unicode scalar values.
+pub fn truncate_chars(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((idx, _)) => s[..idx].to_string(),
+        None => s.to_string(),
+    }
+}
+
 /// Unix time in seconds.
 pub fn now() -> f64 {
     std::time::SystemTime::now()
@@ -130,5 +197,23 @@ mod tests {
         assert_eq!(duration(3.0 * 86_400.0 + 4.0 * 3600.0), "3d 4h");
         assert_eq!(duration(720.0), "12m");
         assert_eq!(duration(40.0), "40s");
+    }
+
+    #[test]
+    fn printable_strips_escapes_and_controls() {
+        assert_eq!(
+            printable("\x1b]0;PWNED\x07\x1b[31mdisk\x1b[0m\nlamp\tcalm"),
+            "disk lamp calm"
+        );
+        assert_eq!(
+            printable("\x1b]0;title\x1b\\\u{9b}1;31mhi\x7f\x00"),
+            "hi"
+        );
+        assert_eq!(
+            printable("CPU is at 94°C (limit 95°C) · mostly plos-db"),
+            "CPU is at 94°C (limit 95°C) · mostly plos-db"
+        );
+        assert_eq!(truncate_chars("94°C · ok", 4), "94°C");
+        assert_eq!(truncate_chars("abc", 10), "abc");
     }
 }
