@@ -7,7 +7,7 @@ use bar_anchor::Anchor;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use gtk4_layer_shell::{Edge as LsEdge, KeyboardMode, Layer, LayerShell};
-use rh_core::config::Config;
+use rh_core::config::{first_problem, Config};
 use rh_core::model::{DiskKind, Level, Snapshot, TempLimit};
 use rh_core::protocol::{Event, Request};
 use rh_core::{duration, human};
@@ -1109,7 +1109,8 @@ impl Drawer {
         });
         match &s.config_error {
             Some(e) => {
-                self.notice.set_label(&format!("Config problem: {e}"));
+                self.notice
+                    .set_label(&format!("Config problem: {}", first_problem(e)));
                 self.notice.set_visible(true);
             }
             None => self.notice.set_visible(false),
@@ -1163,7 +1164,7 @@ impl Drawer {
                 });
                 let a = gtk::Button::with_label(if acked { "Undo" } else { "Ack" });
                 a.add_css_class("ack");
-                a.set_valign(gtk::Align::Start);
+                a.set_valign(gtk::Align::Center);
                 a.set_tooltip_text(Some(if acked {
                     "Light the lamp for this again"
                 } else {
