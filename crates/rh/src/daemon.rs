@@ -116,6 +116,7 @@ fn send_line(s: &mut Stream, line: &str) -> bool {
 
 /// A subscriber: the queue its writer thread drains.
 struct Sub {
+    id: u64,
     tx: SyncSender<Arc<str>>,
     writer: std::thread::JoinHandle<()>,
 }
@@ -123,7 +124,7 @@ struct Sub {
 impl Sub {
     /// Waits until everything queued is written, or the socket gave up.
     fn finish(self) {
-        let Sub { tx, writer } = self;
+        let Sub { tx, writer, .. } = self;
         drop(tx);
         let _ = writer.join();
     }
@@ -140,11 +141,29 @@ fn subscriber(mut stream: Stream, first: &[String]) -> Option<Sub> {
     let writer = std::thread::spawn(move || {
         for line in rx {
             if !send_line(&mut stream, &line) {
-                return;
+                break;
             }
         }
+        // Closed for both directions, so a drawer that was frozen finds out
+        // and subscribes again.
+        let _ = stream.shutdown(std::net::Shutdown::Both);
     });
-    Some(Sub { tx, writer })
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    Some(Sub {
+        id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        tx,
+        writer,
+    })
+}
+
+/// Drops a drawer that went away. With none left nothing is visible: a drawer
+/// that crashed while open must not keep the daemon sampling for it.
+fn drop_board(st: &mut State, cv: &Condvar, id: u64) {
+    st.boards.retain(|s| s.id != id);
+    if st.boards.is_empty() && st.visible {
+        st.visible = false;
+        cv.notify_all();
+    }
 }
 
 /// Queues a line for every subscriber without blocking, and drops the ones
@@ -173,6 +192,8 @@ fn retire(st: &mut State) -> ! {
         let _ = b.tx.send(quit.clone());
         b.finish();
     }
+    // The lock is still held, so no new daemon has bound it yet.
+    let _ = std::fs::remove_file(rh_core::paths::socket_path());
     eprintln!("rh: exiting");
     std::process::exit(0)
 }
@@ -309,7 +330,8 @@ fn handle(shared: Shared, stream: Stream) {
     };
     let mut writer = stream;
     let reader = BufReader::new(read_half);
-    for line in reader.lines() {
+    let mut reader = reader.lines();
+    while let Some(line) = reader.next() {
         let Ok(line) = line else { return };
         if line.trim().is_empty() {
             continue;
@@ -329,6 +351,7 @@ fn handle(shared: Shared, stream: Stream) {
         let reply = match req {
             Request::Ping => Reply {
                 version: Some(env!("CARGO_PKG_VERSION").into()),
+                pid: Some(std::process::id()),
                 proto: Some(rh_core::protocol::PROTO),
                 started: Some(*STARTED.get_or_init(rh_core::now)),
                 stale: rh_core::paths::exe_replaced(),
@@ -362,9 +385,22 @@ fn handle(shared: Shared, stream: Stream) {
                         if let Some(p) = st.pending.take() {
                             first.push(event_line(&p));
                         }
-                        if let Some(sub) = subscriber(writer, &first) {
-                            st.boards.push(sub);
+                        let Some(sub) = subscriber(writer, &first) else {
+                            return;
+                        };
+                        let id = sub.id;
+                        st.boards.push(sub);
+                        drop(st);
+                        // A drawer sends nothing more here; its end closing
+                        // is how it is known to be gone before the next
+                        // snapshot fails to reach it.
+                        for line in reader {
+                            if line.is_err() {
+                                break;
+                            }
                         }
+                        drop_board(&mut lock.lock().unwrap(), cv, id);
+                        return;
                     }
                     SubKind::Bar => {
                         let first: Vec<String> = Some(st.bar_line.clone())
@@ -642,19 +678,23 @@ fn sampler(shared: Shared) {
         }
         history.record(&snap);
         let bar = serde_json::to_string(&crate::bar::line(&snap, &cfg)).unwrap_or_default();
-        let ev = event_line(&Event::Snapshot {
-            proto: rh_core::protocol::PROTO,
-            snapshot: Box::new(snap.clone()),
-        });
-
         let mut st = lock.lock().unwrap();
+        // Serialized only for a drawer: with none running nobody reads it.
+        let ev = (!st.boards.is_empty()).then(|| {
+            event_line(&Event::Snapshot {
+                proto: rh_core::protocol::PROTO,
+                snapshot: Box::new(snap.clone()),
+            })
+        });
         st.snap = snap;
         if deep || visible {
             st.deep = st.deep.saturating_sub(1);
             st.deep_done += 1;
             cv.notify_all();
         }
-        broadcast(&mut st.boards, &ev);
+        if let Some(ev) = ev {
+            broadcast(&mut st.boards, &ev);
+        }
         if bar != st.bar_line {
             st.bar_line = bar.clone();
             broadcast(&mut st.bars, &bar);

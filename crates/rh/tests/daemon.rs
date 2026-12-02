@@ -240,6 +240,32 @@ fn toggles_reach_the_drawer() {
     assert_eq!(event(&next_action(&mut board)), "hide");
 }
 
+/// A drawer that dies while open does not leave the daemon sampling for it.
+#[test]
+fn a_drawer_that_dies_is_not_visible() {
+    let d = Daemon::start("crash");
+    let mut s = d.connect();
+    writeln!(s, r#"{{"cmd":"subscribe","kind":"board"}}"#).unwrap();
+    let mut lines = BufReader::new(s.try_clone().unwrap()).lines();
+    lines.next().unwrap().unwrap();
+    d.request(r#"{"cmd":"board_visible","visible":true}"#);
+    let apps = |d: &Daemon| {
+        let s = d.request(r#"{"cmd":"snapshot"}"#);
+        s["snapshot"]["apps"].as_array().map_or(0, Vec::len)
+    };
+    let until = |want: bool| {
+        let start = Instant::now();
+        while (apps(&d) > 0) != want {
+            assert!(start.elapsed() < Duration::from_secs(10), "want {want}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    until(true);
+    s.shutdown(std::net::Shutdown::Both).unwrap();
+    drop((s, lines));
+    until(false);
+}
+
 #[test]
 fn a_starting_drawer_gets_the_show_it_missed() {
     let d = Daemon::start("pending");
@@ -335,6 +361,7 @@ fn quit_tells_the_drawer_and_exits() {
     assert_eq!(event(&next_action(&mut board)), "quit");
     let status = exit_within(&mut d.child, Duration::from_secs(5)).expect("daemon kept running");
     assert!(status.success());
+    assert!(!d.sock().exists());
 }
 
 #[test]

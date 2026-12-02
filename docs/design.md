@@ -81,7 +81,8 @@ daemon back after an upgrade retires the old one.
 ## Sampling
 
 The daemon samples on a timer: every second while the drawer reports it is
-visible, every five seconds otherwise. A visibility change wakes the sampler
+visible, every five seconds otherwise. A drawer whose connection closes is
+not visible, whatever it last said. A visibility change wakes the sampler
 at once, so the drawer never opens on old data for long.
 
 | Data | Source | When |
@@ -501,7 +502,8 @@ request.
 Replies are `{"ok":true}` with optional `snapshot`, `version` or `error`.
 `ack` without `secs` lasts until the condition clears; both `ack` and `unack`
 reply with the snapshot after. `session` without `on` toggles, and its reply carries the snapshot after the
-change. A `ping` reply carries when the daemon `started` (so `rh history` does not
+change. A `ping` reply carries the daemon's `pid` (`rh doctor` says what it has cost)
+and when it `started` (so `rh history` does not
 call a stretch nobody watched calm) and `"stale":true` from a daemon whose binary an
 upgrade replaced. `quit` replies, tells the drawer to quit and exits.
 

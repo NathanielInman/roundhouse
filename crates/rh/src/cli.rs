@@ -254,6 +254,9 @@ fn start_daemon() -> Result<()> {
             .open(&log)?;
         let mut cmd = std::process::Command::new(&exe);
         cmd.arg("daemon")
+            // Not the caller's directory: it may be on a share or a stick
+            // that could then not be unmounted.
+            .current_dir("/")
             .stdin(std::process::Stdio::null())
             .stdout(out.try_clone()?)
             .stderr(out);
@@ -1065,6 +1068,24 @@ fn doctor() -> Result<i32> {
     r
 }
 
+/// What the daemon itself has cost since it started: ", 0.15% of one core
+/// over 2d 4h".
+fn cost(ping: &rh_core::protocol::Reply) -> String {
+    let (Some(pid), Some(started)) = (ping.pid, ping.started) else {
+        return String::new();
+    };
+    let up = rh_core::now() - started;
+    let used = sys(&format!("/proc/{pid}/stat")).and_then(|s| rh_core::collect::cpu_seconds(&s));
+    match used {
+        Some(used) if up > 1.0 => format!(
+            ", {:.2}% of one core over {}",
+            used / up * 100.0,
+            rh_core::duration(up)
+        ),
+        _ => String::new(),
+    }
+}
+
 /// Whether the drawer is installed, its libraries load, and it is this
 /// version.
 fn doctor_board() -> bool {
@@ -1131,14 +1152,13 @@ fn doctor_setup() -> Result<i32> {
         ),
         None => check(None, "config", "no config file, using defaults"),
     }
-    let alive = rh_core::transport::daemon_alive();
+    let ping = rh_core::protocol::request(&Request::Ping).ok();
     check(
-        alive.then_some(true),
+        ping.is_some().then_some(true),
         "daemon",
-        if alive {
-            "running"
-        } else {
-            "not running (`rh bar` or `rh toggle` starts it)"
+        &match &ping {
+            Some(r) => format!("running{}", cost(r)),
+            None => "not running (`rh bar` or `rh toggle` starts it)".into(),
         },
     );
     match bar_anchor::compositor() {

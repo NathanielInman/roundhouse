@@ -88,6 +88,9 @@ pub struct Reply {
     /// In a `ping` reply: the wire format ([`PROTO`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proto: Option<u32>,
+    /// In a `ping` reply: the daemon's process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
     /// In a `ping` reply: when the daemon started (Unix seconds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started: Option<f64>,

@@ -58,6 +58,15 @@ pub(crate) fn read_trim(path: impl AsRef<std::path::Path>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// User and system time from `/proc/<pid>/stat`, in seconds. The name in
+/// parentheses may hold spaces and parentheses of its own.
+pub fn cpu_seconds(stat: &str) -> Option<f64> {
+    let f: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    let ticks: u64 = f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?;
+    // USER_HZ, which is 100 on every Linux architecture rh builds for.
+    Some(ticks as f64 / 100.0)
+}
+
 /// Holds what one sample needs from the previous one: CPU counters, history
 /// rings, the NVML handle and in-flight share probes.
 pub struct Collector {
@@ -65,6 +74,8 @@ pub struct Collector {
     cpu_hist: VecDeque<f32>,
     mem_hist: VecDeque<f32>,
     cpu_model: Option<(String, usize)>,
+    /// The distribution's name, read once.
+    os: Option<String>,
     mhz: Option<f32>,
     gpus: gpu::GpuReader,
     net: net::NetReader,
@@ -101,6 +112,7 @@ impl Collector {
             cpu_hist: VecDeque::with_capacity(HISTORY),
             mem_hist: VecDeque::with_capacity(HISTORY),
             cpu_model: None,
+            os: None,
             mhz: None,
             gpus: gpu::GpuReader::default(),
             net: net::NetReader::default(),
@@ -130,9 +142,14 @@ impl Collector {
         let deep = deep || open;
         let host = Host {
             name: read_trim("/proc/sys/kernel/hostname").unwrap_or_else(|| "localhost".into()),
-            os: read("/etc/os-release")
-                .map(|t| procfs::os_name(&t))
-                .unwrap_or_default(),
+            os: self
+                .os
+                .get_or_insert_with(|| {
+                    read("/etc/os-release")
+                        .map(|t| procfs::os_name(&t))
+                        .unwrap_or_default()
+                })
+                .clone(),
             kernel: read_trim("/proc/sys/kernel/osrelease").unwrap_or_default(),
             uptime: read("/proc/uptime")
                 .and_then(|t| t.split_whitespace().next().and_then(|v| v.parse().ok()))
@@ -293,6 +310,12 @@ impl Collector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_time() {
+        let stat = "2148600 (rh (x) y) S 752 2148600 2148600 0 -1 4194304 1 0 0 0 20078 8000 0 0 20 0 5 0 1 1 1";
+        assert_eq!(cpu_seconds(stat), Some(280.78));
+    }
 
     #[test]
     fn a_name_that_is_not_utf8_hides_only_itself() {
