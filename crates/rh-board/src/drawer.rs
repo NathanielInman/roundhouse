@@ -1204,14 +1204,12 @@ impl Drawer {
                             apply_ack_style(&rr.row, &rr.ack_btn, acked);
                         }
                     }
-                    p.reasons
-                        .reorder_child_after(&rr.row, prev_widget.as_ref());
+                    p.reasons.reorder_child_after(&rr.row, prev_widget.as_ref());
                     prev_widget = Some(rr.row.clone().upcast());
                 } else {
                     let rr = build_reason_row(me.clone(), r, acked);
                     p.reasons.append(&rr.row);
-                    p.reasons
-                        .reorder_child_after(&rr.row, prev_widget.as_ref());
+                    p.reasons.reorder_child_after(&rr.row, prev_widget.as_ref());
                     prev_widget = Some(rr.row.clone().upcast());
                     rows.insert(key.clone(), rr);
                 }
@@ -1728,8 +1726,7 @@ mod tests {
         assert_eq!(after_ack, vec!["a", "b", "c"]);
 
         // Cleared keys disappear and newly arrived reasons append at the end (lit then acked).
-        let after_change =
-            stable_reason_order(&after_ack, &["b", "d"], &["c", "e"]);
+        let after_change = stable_reason_order(&after_ack, &["b", "d"], &["c", "e"]);
         assert_eq!(after_change, vec!["b", "c", "d", "e"]);
 
         // Reopening with cleared `prev` re-sorts lit first, then acked.

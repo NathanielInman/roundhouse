@@ -387,11 +387,7 @@ fn read_bar_stream(
 }
 
 #[cfg(not(unix))]
-fn read_bar_stream(
-    _: (),
-    _out: &mut impl Write,
-    _last: &mut String,
-) -> std::io::Result<BarRead> {
+fn read_bar_stream(_: (), _out: &mut impl Write, _last: &mut String) -> std::io::Result<BarRead> {
     Ok(BarRead::Closed)
 }
 
@@ -707,13 +703,14 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     );
     match &src {
         SnapSource::Live => {}
-        SnapSource::StaleDaemon(why) => println!(
-            "{:<12}showing a local sample (daemon: {})",
-            "note",
-            p(why)
-        ),
+        SnapSource::StaleDaemon(why) => {
+            println!("{:<12}showing a local sample (daemon: {})", "note", p(why))
+        }
         SnapSource::LocalFallback => {
-            println!("{:<12}daemon is not running; showing a local sample", "note")
+            println!(
+                "{:<12}daemon is not running; showing a local sample",
+                "note"
+            )
         }
     }
     let lamp = match s.lamp.level {
@@ -847,7 +844,10 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
             "{:<12}Tailscale {}{}  {} of {} peers online",
             "",
             p(&t.state),
-            t.ips.first().map(|ip| format!(" {}", p(ip))).unwrap_or_default(),
+            t.ips
+                .first()
+                .map(|ip| format!(" {}", p(ip)))
+                .unwrap_or_default(),
             t.peers_online,
             t.peers
         );
@@ -1467,27 +1467,29 @@ fn doctor_setup() -> Result<i32> {
                     &format!("listening on {a} but remote.token is empty, so nothing is served"),
                 )
             }
-            Ok(a) if ping.is_some() => match rh_core::remote::ask_status(&a.to_string(), &cfg.remote.token) {
-                rh_core::remote::AskResult::Ok(_) | rh_core::remote::AskResult::Starting => {
-                    check(Some(true), "remote", &format!("serving the lamp on {a}"))
+            Ok(a) if ping.is_some() => {
+                match rh_core::remote::ask_status(&a.to_string(), &cfg.remote.token) {
+                    rh_core::remote::AskResult::Ok(_) | rh_core::remote::AskResult::Starting => {
+                        check(Some(true), "remote", &format!("serving the lamp on {a}"))
+                    }
+                    rh_core::remote::AskResult::BadToken => {
+                        failed = true;
+                        check(
+                            Some(false),
+                            "remote",
+                            &format!("listener on {a} rejected configured remote.token"),
+                        )
+                    }
+                    rh_core::remote::AskResult::Unreachable => {
+                        failed = true;
+                        check(
+                            Some(false),
+                            "remote",
+                            &format!("configured to listen on {a}, but nothing answers there"),
+                        )
+                    }
                 }
-                rh_core::remote::AskResult::BadToken => {
-                    failed = true;
-                    check(
-                        Some(false),
-                        "remote",
-                        &format!("listener on {a} rejected configured remote.token"),
-                    )
-                }
-                rh_core::remote::AskResult::Unreachable => {
-                    failed = true;
-                    check(
-                        Some(false),
-                        "remote",
-                        &format!("configured to listen on {a}, but nothing answers there"),
-                    )
-                }
-            },
+            }
             Ok(a) => check(
                 None,
                 "remote",
@@ -1511,20 +1513,27 @@ fn doctor_setup() -> Result<i32> {
                 rh_core::remote::AskResult::Ok(v) => check(
                     Some(true),
                     &label,
-                    &format!("{} ({}) answered ({})", h.addr, v.host.name, v.lamp.level.as_str()),
+                    &format!(
+                        "{} ({}) answered ({})",
+                        h.addr,
+                        v.host.name,
+                        v.lamp.level.as_str()
+                    ),
                 ),
                 rh_core::remote::AskResult::Starting => {
                     check(Some(true), &label, &format!("{} is starting", h.addr))
                 }
                 rh_core::remote::AskResult::BadToken => {
                     failed = true;
-                    check(Some(false), &label, &format!("{} rejected our token", h.addr))
+                    check(
+                        Some(false),
+                        &label,
+                        &format!("{} rejected our token", h.addr),
+                    )
                 }
-                rh_core::remote::AskResult::Unreachable if h.sleeps => check(
-                    None,
-                    &label,
-                    &format!("{} did not answer (sleeps)", h.addr),
-                ),
+                rh_core::remote::AskResult::Unreachable if h.sleeps => {
+                    check(None, &label, &format!("{} did not answer (sleeps)", h.addr))
+                }
                 rh_core::remote::AskResult::Unreachable => {
                     failed = true;
                     check(Some(false), &label, &format!("{} is unreachable", h.addr))

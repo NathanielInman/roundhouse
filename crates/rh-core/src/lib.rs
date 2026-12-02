@@ -103,13 +103,25 @@ pub fn printable(s: &str) -> String {
             rest = &rest[1..];
             if rest.starts_with('[') {
                 rest = &rest[1..];
-                while rest.as_bytes().first().is_some_and(|b| (0x30..=0x3f).contains(b)) {
+                while rest
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| (0x30..=0x3f).contains(b))
+                {
                     rest = &rest[1..];
                 }
-                while rest.as_bytes().first().is_some_and(|b| (0x20..=0x2f).contains(b)) {
+                while rest
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| (0x20..=0x2f).contains(b))
+                {
                     rest = &rest[1..];
                 }
-                if rest.as_bytes().first().is_some_and(|b| (0x40..=0x7e).contains(b)) {
+                if rest
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| (0x40..=0x7e).contains(b))
+                {
                     rest = &rest[1..];
                 }
             } else if rest.starts_with(']') {
@@ -130,13 +142,25 @@ pub fn printable(s: &str) -> String {
         }
         if c == '\u{9b}' {
             rest = &rest[c.len_utf8()..];
-            while rest.as_bytes().first().is_some_and(|b| (0x30..=0x3f).contains(b)) {
+            while rest
+                .as_bytes()
+                .first()
+                .is_some_and(|b| (0x30..=0x3f).contains(b))
+            {
                 rest = &rest[1..];
             }
-            while rest.as_bytes().first().is_some_and(|b| (0x20..=0x2f).contains(b)) {
+            while rest
+                .as_bytes()
+                .first()
+                .is_some_and(|b| (0x20..=0x2f).contains(b))
+            {
                 rest = &rest[1..];
             }
-            if rest.as_bytes().first().is_some_and(|b| (0x40..=0x7e).contains(b)) {
+            if rest
+                .as_bytes()
+                .first()
+                .is_some_and(|b| (0x40..=0x7e).contains(b))
+            {
                 rest = &rest[1..];
             }
             continue;
@@ -205,10 +229,7 @@ mod tests {
             printable("\x1b]0;PWNED\x07\x1b[31mdisk\x1b[0m\nlamp\tcalm"),
             "disk lamp calm"
         );
-        assert_eq!(
-            printable("\x1b]0;title\x1b\\\u{9b}1;31mhi\x7f\x00"),
-            "hi"
-        );
+        assert_eq!(printable("\x1b]0;title\x1b\\\u{9b}1;31mhi\x7f\x00"), "hi");
         assert_eq!(
             printable("CPU is at 94°C (limit 95°C) · mostly plos-db"),
             "CPU is at 94°C (limit 95°C) · mostly plos-db"

@@ -130,9 +130,9 @@ impl Recorder {
             }
             let now_plain =
                 s.lamp.level == Level::Calm && s.lamp.acked.is_empty() && s.session.is_none();
-            let prev_plain = prev.as_ref().is_none_or(|p| {
-                p.level == Level::Calm && p.acked.is_empty() && !p.session
-            });
+            let prev_plain = prev
+                .as_ref()
+                .is_none_or(|p| p.level == Level::Calm && p.acked.is_empty() && !p.session);
             if now_plain && prev_plain {
                 return;
             }

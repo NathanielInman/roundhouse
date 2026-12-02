@@ -83,15 +83,7 @@ fn fullness_rank(pct: f32, free_zero: bool) -> u64 {
 }
 
 impl Rules<'_> {
-    fn push(
-        &mut self,
-        key: String,
-        level: Level,
-        rank: u64,
-        tab: &str,
-        text: String,
-        kind: Kind,
-    ) {
+    fn push(&mut self, key: String, level: Level, rank: u64, tab: &str, text: String, kind: Kind) {
         if level == Level::Calm {
             return;
         }
@@ -1300,7 +1292,10 @@ pub(crate) mod tests {
         s.disks[0].filesystems = vec![full_stale];
         let lamp = evaluate(&s, &LampConfig::default());
         assert_eq!(lamp.level, Level::Act);
-        assert!(lamp.reasons.iter().any(|r| r.key == "fs:/full" && r.level == Level::Act));
+        assert!(lamp
+            .reasons
+            .iter()
+            .any(|r| r.key == "fs:/full" && r.level == Level::Act));
         assert!(lamp
             .reasons
             .iter()
@@ -1372,7 +1367,10 @@ pub(crate) mod tests {
         let t = LampConfig::default();
         let mut l = LampState::new();
         l.update_at(&at(1000.0, 88.0), &t, 0.0);
-        assert_eq!(l.update_at(&at(1010.0, 88.0), &t, 10.0).level, Level::HeadsUp);
+        assert_eq!(
+            l.update_at(&at(1010.0, 88.0), &t, 10.0).level,
+            Level::HeadsUp
+        );
         // Condition clears and wall clock jumps back 1 hour, while monotonic advances.
         assert_eq!(l.update_at(&at(0.0, 60.0), &t, 15.0).level, Level::HeadsUp);
         assert_eq!(l.update_at(&at(35.0, 60.0), &t, 45.0).level, Level::Calm);

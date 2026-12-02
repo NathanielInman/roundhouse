@@ -134,13 +134,7 @@ impl Acks {
 
     /// Ends what is over and moves the rest's reasons from `reasons` to
     /// `acked`. True when an acknowledgement ended.
-    pub fn apply(
-        &mut self,
-        lamp: &mut Lamp,
-        wall: f64,
-        mono: f64,
-        unreadable: &[String],
-    ) -> bool {
+    pub fn apply(&mut self, lamp: &mut Lamp, wall: f64, mono: f64, unreadable: &[String]) -> bool {
         let started = *self.started.get_or_insert(mono);
         let mut lit = std::mem::take(&mut lamp.reasons);
         lit.append(&mut lamp.acked);

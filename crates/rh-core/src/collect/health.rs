@@ -239,8 +239,12 @@ mod tests {
         put("sys/block/md2/md/array_state", "inactive\n");
         put("proc/spl/kstat/zfs/tank/state", "SUSPENDED\n");
         let s = sick();
-        assert!(s.iter().any(|a| a.key == "array:md1" && a.text == "md1 is broken" && a.level == Level::Act));
-        assert!(s.iter().any(|a| a.key == "array:md2" && a.text == "md2 is inactive" && a.level == Level::Act));
+        assert!(s
+            .iter()
+            .any(|a| a.key == "array:md1" && a.text == "md1 is broken" && a.level == Level::Act));
+        assert!(s
+            .iter()
+            .any(|a| a.key == "array:md2" && a.text == "md2 is inactive" && a.level == Level::Act));
         let z = s.iter().find(|a| a.key == "array:tank").unwrap();
         assert!(z.rank > zfs_rank("DEGRADED"));
 

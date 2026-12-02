@@ -398,8 +398,9 @@ impl Config {
                         }
                         Err(e) => {
                             if !is_secret {
-                                if let Some(items) =
-                                    value.as_array().filter(|a| a.iter().any(|it| it.is_table()))
+                                if let Some(items) = value
+                                    .as_array()
+                                    .filter(|a| a.iter().any(|it| it.is_table()))
                                 {
                                     let mut kept = Vec::new();
                                     for (idx, item) in items.iter().enumerate() {
@@ -428,7 +429,9 @@ impl Config {
                                                 &mut probe,
                                                 section,
                                                 key,
-                                                toml::Value::Array(vec![toml::Value::Table(cand.clone())]),
+                                                toml::Value::Array(vec![toml::Value::Table(
+                                                    cand.clone(),
+                                                )]),
                                             );
                                             match probe.try_into::<Config>() {
                                                 Ok(_) => elem = cand,
@@ -451,7 +454,9 @@ impl Config {
                                             &mut check,
                                             section,
                                             key,
-                                            toml::Value::Array(vec![toml::Value::Table(elem.clone())]),
+                                            toml::Value::Array(vec![toml::Value::Table(
+                                                elem.clone(),
+                                            )]),
                                         );
                                         if check.try_into::<Config>().is_ok() {
                                             kept.push(toml::Value::Table(elem));
@@ -513,7 +518,12 @@ impl Config {
                 *value = default.to_string();
             }
         };
-        one_of("bar.pin", &mut self.bar.pin, &BarConfig::default().pin, &PINS);
+        one_of(
+            "bar.pin",
+            &mut self.bar.pin,
+            &BarConfig::default().pin,
+            &PINS,
+        );
         one_of(
             "network.units",
             &mut self.network.units,
@@ -791,7 +801,9 @@ mod tests {
         prev.bar.pin = "memory".into();
         let (cfg, err) = Config::load_over_path(&file, &prev);
         assert_eq!(cfg.bar.pin, "memory");
-        assert!(err.as_deref().is_some_and(|e| e.contains("cannot read config")));
+        assert!(err
+            .as_deref()
+            .is_some_and(|e| e.contains("cannot read config")));
 
         // Missing file resets to defaults with no error.
         let (cfg, err) = Config::load_over_path(&root.join("missing.toml"), &prev);

@@ -482,7 +482,10 @@ fn one_machine_reads_anothers_lamp() {
         if a.is_some_and(|h| h["online"] == true) {
             let wrong = hosts.iter().find(|h| h["name"] == "wrong").unwrap();
             assert_eq!(wrong["online"], false, "a bad token must not be served");
-            assert_eq!(wrong["auth_failed"], true, "a bad token must report auth_failed: {wrong}");
+            assert_eq!(
+                wrong["auth_failed"], true,
+                "a bad token must report auth_failed: {wrong}"
+            );
             assert!(!a.unwrap()["hostname"].as_str().unwrap().is_empty());
             break;
         }
@@ -554,7 +557,10 @@ fn runtime_and_state_paths_are_private() {
     let hist = d.root.join("state/history.jsonl");
     let wait = Instant::now();
     while !hist.exists() {
-        assert!(wait.elapsed() < Duration::from_secs(10), "history.jsonl not written");
+        assert!(
+            wait.elapsed() < Duration::from_secs(10),
+            "history.jsonl not written"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(mode(&hist), 0o600);

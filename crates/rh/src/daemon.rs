@@ -596,10 +596,26 @@ fn remote_watcher(shared: Shared) {
         let changed = st
             .remotes
             .iter()
-            .map(|h| (h.online, h.level, h.auth_failed, h.blind, h.stale, h.overdue))
-            .ne(remotes
-                .iter()
-                .map(|h| (h.online, h.level, h.auth_failed, h.blind, h.stale, h.overdue)));
+            .map(|h| {
+                (
+                    h.online,
+                    h.level,
+                    h.auth_failed,
+                    h.blind,
+                    h.stale,
+                    h.overdue,
+                )
+            })
+            .ne(remotes.iter().map(|h| {
+                (
+                    h.online,
+                    h.level,
+                    h.auth_failed,
+                    h.blind,
+                    h.stale,
+                    h.overdue,
+                )
+            }));
         st.remotes = remotes;
         if changed {
             st.wake = true;
