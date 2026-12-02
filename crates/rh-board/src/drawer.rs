@@ -12,7 +12,9 @@ use rh_core::model::{DiskKind, Level, Snapshot, TempLimit};
 use rh_core::protocol::{Event, Request};
 use rh_core::{duration, human};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 pub enum Msg {
     /// Another app's drawer opened: close this one.
@@ -31,13 +33,23 @@ const TABS: [(&str, &str); 4] = [
     ("ports", "Ports"),
 ];
 
+struct ReasonRow {
+    row: gtk::Box,
+    body: gtk::Button,
+    ack_btn: gtk::Button,
+    acked: Rc<Cell<bool>>,
+    tab: Rc<RefCell<String>>,
+    pending_until: Rc<Cell<Option<Instant>>>,
+}
+
 struct MachinePage {
     root: gtk::Box,
     verdict: gtk::Box,
     /// The recording session, while one is on; a click ends it.
     session_line: gtk::Button,
     reasons: gtk::Box,
-    reasons_sig: RefCell<String>,
+    reason_rows: RefCell<HashMap<String, ReasonRow>>,
+    reason_order: RefCell<Vec<String>>,
     cpu: Tile,
     gpu: Tile,
     mem: Tile,
@@ -104,6 +116,7 @@ pub struct Drawer {
     chip: gtk::Label,
     notice: gtk::Label,
     tabs: Vec<(String, gtk::Button)>,
+    built_tabs: Vec<String>,
     tab: RefCell<String>,
     stack: gtk::Stack,
     machine: MachinePage,
@@ -681,7 +694,8 @@ impl Drawer {
             verdict,
             session_line,
             reasons,
-            reasons_sig: RefCell::new(String::new()),
+            reason_rows: RefCell::new(HashMap::new()),
+            reason_order: RefCell::new(Vec::new()),
             cpu,
             gpu,
             mem,
@@ -818,6 +832,7 @@ impl Drawer {
             chip,
             notice,
             tabs,
+            built_tabs: order,
             tab: RefCell::new(first),
             stack,
             machine,
@@ -929,15 +944,27 @@ impl Drawer {
             Msg::Event(Event::Quit) => std::process::exit(0),
             Msg::Restyle => {
                 crate::linux::apply_styles();
-                let (cfg, _) = Config::load_over(&self.cfg.borrow());
+                let (cfg, err) = Config::load_over(&self.cfg.borrow());
                 self.stage
                     .set_geometry(cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
                 // The tabs are built once: a drawer with other tabs is a new
-                // drawer, which the daemon starts on the next click.
-                if cfg.drawer.tabs != self.cfg.borrow().drawer.tabs {
-                    self.outdated.set(true);
-                    if !self.visible.get() {
-                        std::process::exit(0);
+                // drawer, which the daemon starts on the next click. Ignore
+                // broken TOML mid-edit so we never flap `outdated`.
+                if err.is_none() {
+                    let want: Vec<String> = cfg
+                        .drawer
+                        .tabs
+                        .iter()
+                        .filter(|t| TABS.iter().any(|(id, _)| id == t))
+                        .cloned()
+                        .collect();
+                    if want != self.built_tabs {
+                        self.outdated.set(true);
+                        if !self.visible.get() {
+                            std::process::exit(0);
+                        }
+                    } else {
+                        self.outdated.set(false);
                     }
                 }
                 *self.cfg.borrow_mut() = cfg;
@@ -1054,6 +1081,7 @@ impl Drawer {
             return;
         }
         self.ip_shown.set(false);
+        self.machine.reason_order.borrow_mut().clear();
         let w = Rc::downgrade(self);
         self.spring.play_out(move || {
             if let Some(d) = w.upgrade() {
@@ -1130,61 +1158,64 @@ impl Drawer {
         let p = &self.machine;
 
         // Verdict: the reasons behind the lamp, each one a link to its tab.
-        // Acknowledged ones follow, dimmed.
-        let sig: String = s
-            .lamp
-            .reasons
-            .iter()
-            .map(|r| r.text.as_str())
-            .chain(std::iter::once("\0"))
-            .chain(s.lamp.acked.iter().map(|r| r.text.as_str()))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if *p.reasons_sig.borrow() != sig {
-            while let Some(c) = p.reasons.first_child() {
-                p.reasons.remove(&c);
-            }
-            let lit = s.lamp.reasons.iter().map(|r| (r, false));
-            for (r, acked) in lit.chain(s.lamp.acked.iter().map(|r| (r, true))) {
-                let b = gtk::Button::with_label(&r.text);
-                b.set_hexpand(true);
-                if let Some(l) = b.child().and_downcast::<gtk::Label>() {
-                    l.set_xalign(0.0);
-                    l.set_wrap(true);
-                }
-                let tab = r.tab.clone();
-                let w = self.me.borrow().clone();
-                b.connect_clicked(move |_| {
-                    if let Some(d) = w.upgrade() {
-                        d.select(&tab);
-                    }
-                });
-                let a = gtk::Button::with_label(if acked { "Undo" } else { "Ack" });
-                a.add_css_class("ack");
-                a.set_valign(gtk::Align::Center);
-                a.set_tooltip_text(Some(if acked {
-                    "Light the lamp for this again"
+        // Rows stay in place while the drawer is open and update text in-place
+        // so 1 Hz ticks never cancel an active button press or jump rows.
+        let lit_keys: Vec<&str> = s.lamp.reasons.iter().map(|r| r.key.as_str()).collect();
+        let acked_keys: Vec<&str> = s.lamp.acked.iter().map(|r| r.key.as_str()).collect();
+        let order = stable_reason_order(&p.reason_order.borrow(), &lit_keys, &acked_keys);
+        *p.reason_order.borrow_mut() = order.clone();
+        {
+            let mut rows = p.reason_rows.borrow_mut();
+            rows.retain(|k, rr| {
+                if order.iter().any(|ok| ok == k) {
+                    true
                 } else {
-                    "Stop lighting the lamp for this until it clears or gets worse"
-                }));
-                let key = r.key.clone();
-                a.connect_clicked(move |_| {
-                    let key = key.clone();
-                    send_quiet(if acked {
-                        Request::Unack { key }
-                    } else {
-                        Request::Ack { key, secs: None }
-                    });
-                });
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-                if acked {
-                    row.add_css_class("acked");
+                    p.reasons.remove(&rr.row);
+                    false
                 }
-                row.append(&b);
-                row.append(&a);
-                p.reasons.append(&row);
+            });
+            let now = Instant::now();
+            let me = self.me.borrow().clone();
+            let mut prev_widget: Option<gtk::Widget> = None;
+            for key in &order {
+                let (r, acked) = if let Some(r) = s.lamp.reasons.iter().find(|r| &r.key == key) {
+                    (r, false)
+                } else if let Some(r) = s.lamp.acked.iter().find(|r| &r.key == key) {
+                    (r, true)
+                } else {
+                    continue;
+                };
+                if let Some(rr) = rows.get(key) {
+                    if let Some(l) = rr.body.child().and_downcast::<gtk::Label>() {
+                        if l.text() != r.text {
+                            l.set_text(&r.text);
+                        }
+                    } else if rr.body.label().as_deref() != Some(r.text.as_str()) {
+                        rr.body.set_label(&r.text);
+                    }
+                    *rr.tab.borrow_mut() = r.tab.clone();
+                    let pending = rr.pending_until.get().is_some_and(|until| now < until);
+                    if !pending {
+                        if !rr.ack_btn.is_sensitive() {
+                            rr.ack_btn.set_sensitive(true);
+                        }
+                        if rr.acked.get() != acked {
+                            rr.acked.set(acked);
+                            apply_ack_style(&rr.row, &rr.ack_btn, acked);
+                        }
+                    }
+                    p.reasons
+                        .reorder_child_after(&rr.row, prev_widget.as_ref());
+                    prev_widget = Some(rr.row.clone().upcast());
+                } else {
+                    let rr = build_reason_row(me.clone(), r, acked);
+                    p.reasons.append(&rr.row);
+                    p.reasons
+                        .reorder_child_after(&rr.row, prev_widget.as_ref());
+                    prev_widget = Some(rr.row.clone().upcast());
+                    rows.insert(key.clone(), rr);
+                }
             }
-            *p.reasons_sig.borrow_mut() = sig;
         }
         for c in ["heads-up", "act"] {
             p.verdict.remove_css_class(c);
@@ -1248,13 +1279,14 @@ impl Drawer {
                 p.gpu
                     .title
                     .set_label(&format!("GPU · {}", g.name.to_uppercase()));
+                let gid = g.key_id();
                 set_temp(
                     &p.gpu.aside,
                     g.temp,
                     cfg.lamp.gpu_temp(g.temp_limit),
                     s.lamp
-                        .level_of(&format!("gpu:{}", g.name))
-                        .max(s.lamp.level_of(&format!("gpu.throttle:{}", g.name))),
+                        .level_of(&format!("gpu:{gid}"))
+                        .max(s.lamp.level_of(&format!("gpu.throttle:{gid}"))),
                 );
                 p.gpu.value.set_label(
                     &g.usage
@@ -1445,7 +1477,13 @@ impl Drawer {
             .remotes
             .iter()
             .map(|h| {
-                let (right, class) = if h.online {
+                let (right, class) = if h.auth_failed {
+                    ("bad token".to_string(), "act")
+                } else if h.blind {
+                    ("blind".to_string(), "heads-up")
+                } else if h.stale {
+                    ("stale".to_string(), "heads-up")
+                } else if h.online {
                     let words = h
                         .reasons
                         .first()
@@ -1454,7 +1492,7 @@ impl Drawer {
                     (words, h.level.as_str())
                 } else if h.ever && h.sleeps {
                     ("asleep or off".to_string(), "")
-                } else if h.ever {
+                } else if h.ever || h.overdue {
                     ("not answering".to_string(), "heads-up")
                 } else {
                     ("never answered".to_string(), "")
@@ -1562,5 +1600,140 @@ impl Drawer {
             }
         }
         self.storage.rows.set(&rows);
+    }
+}
+
+/// Computes the display order of verdict reason keys while keeping existing rows
+/// anchored in place across 1 Hz updates until the drawer hides or a condition clears.
+fn stable_reason_order(prev: &[String], lit: &[&str], acked: &[&str]) -> Vec<String> {
+    let mut out = Vec::with_capacity(lit.len() + acked.len());
+    for k in prev {
+        if (lit.contains(&k.as_str()) || acked.contains(&k.as_str())) && !out.contains(k) {
+            out.push(k.clone());
+        }
+    }
+    for k in lit.iter().chain(acked.iter()) {
+        if !out.iter().any(|x| x == k) {
+            out.push((*k).to_string());
+        }
+    }
+    out
+}
+
+fn apply_ack_style(row: &gtk::Box, btn: &gtk::Button, acked: bool) {
+    if acked {
+        row.add_css_class("acked");
+        if btn.label().as_deref() != Some("Undo") {
+            btn.set_label("Undo");
+        }
+        btn.set_tooltip_text(Some("Light the lamp for this again"));
+    } else {
+        row.remove_css_class("acked");
+        if btn.label().as_deref() != Some("Ack") {
+            btn.set_label("Ack");
+        }
+        btn.set_tooltip_text(Some(
+            "Stop lighting the lamp for this until it clears or gets worse",
+        ));
+    }
+}
+
+fn build_reason_row(
+    me: std::rc::Weak<Drawer>,
+    r: &rh_core::model::Reason,
+    acked: bool,
+) -> ReasonRow {
+    let b = gtk::Button::with_label(&r.text);
+    b.set_hexpand(true);
+    if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+        l.set_xalign(0.0);
+        l.set_wrap(true);
+    }
+    let tab_cell = Rc::new(RefCell::new(r.tab.clone()));
+    {
+        let tab_ref = tab_cell.clone();
+        let w = me.clone();
+        b.connect_clicked(move |_| {
+            if let Some(d) = w.upgrade() {
+                d.select(&tab_ref.borrow());
+            }
+        });
+    }
+    let a = gtk::Button::with_label(if acked { "Undo" } else { "Ack" });
+    a.add_css_class("ack");
+    a.set_valign(gtk::Align::Center);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    apply_ack_style(&row, &a, acked);
+    let acked_cell = Rc::new(Cell::new(acked));
+    let pending_until = Rc::new(Cell::new(None));
+    {
+        let acked_ref = acked_cell.clone();
+        let pending_ref = pending_until.clone();
+        let row_ref = row.clone();
+        let key = r.key.clone();
+        let drawer_weak = me;
+        a.connect_clicked(move |btn| {
+            let was_acked = acked_ref.get();
+            let next_acked = !was_acked;
+            acked_ref.set(next_acked);
+            pending_ref.set(Some(Instant::now() + Duration::from_millis(500)));
+            btn.set_sensitive(false);
+            apply_ack_style(&row_ref, btn, next_acked);
+            send_quiet(if was_acked {
+                Request::Unack { key: key.clone() }
+            } else {
+                Request::Ack {
+                    key: key.clone(),
+                    secs: None,
+                }
+            });
+            let btn_weak = btn.downgrade();
+            let pending_done = pending_ref.clone();
+            let drawer_done = drawer_weak.clone();
+            glib::timeout_add_local_once(Duration::from_millis(500), move || {
+                pending_done.set(None);
+                if let Some(b) = btn_weak.upgrade() {
+                    b.set_sensitive(true);
+                }
+                if let Some(d) = drawer_done.upgrade() {
+                    d.render();
+                }
+            });
+        });
+    }
+    row.append(&b);
+    row.append(&a);
+    ReasonRow {
+        row,
+        body: b,
+        ack_btn: a,
+        acked: acked_cell,
+        tab: tab_cell,
+        pending_until,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_reason_order_keeps_open_rows_in_place_and_drops_cleared_ones() {
+        // Initial open sorts lit first, then acked.
+        let init = stable_reason_order(&[], &["a", "b"], &["c"]);
+        assert_eq!(init, vec!["a", "b", "c"]);
+
+        // Acknowledging "a" while open keeps it in position 0 instead of jumping below "b".
+        let after_ack = stable_reason_order(&init, &["b"], &["a", "c"]);
+        assert_eq!(after_ack, vec!["a", "b", "c"]);
+
+        // Cleared keys disappear and newly arrived reasons append at the end (lit then acked).
+        let after_change =
+            stable_reason_order(&after_ack, &["b", "d"], &["c", "e"]);
+        assert_eq!(after_change, vec!["b", "c", "d", "e"]);
+
+        // Reopening with cleared `prev` re-sorts lit first, then acked.
+        let reopened = stable_reason_order(&[], &["b", "d"], &["c", "e"]);
+        assert_eq!(reopened, vec!["b", "d", "c", "e"]);
     }
 }
