@@ -20,10 +20,24 @@ pub struct GpuReader {
     hist: HashMap<String, VecDeque<f32>>,
 }
 
+/// Two cards of one model need names of their own: the history and the
+/// lamp's rules go by name.
+fn number(gpus: &mut [Gpu]) {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for g in gpus {
+        let n = seen.entry(g.name.clone()).or_default();
+        *n += 1;
+        if *n > 1 {
+            g.name = format!("{} #{n}", g.name);
+        }
+    }
+}
+
 impl GpuReader {
     pub fn sample(&mut self, temps: &Temps) -> Vec<Gpu> {
         let mut out = self.nvidia();
         out.extend(self.amd(temps));
+        number(&mut out);
         for g in &mut out {
             let h = self.hist.entry(g.name.clone()).or_default();
             push_hist(h, g.usage.unwrap_or(0.0));
@@ -197,6 +211,16 @@ pub fn pci_name(db: &str, vendor: &str, device: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn twins_get_numbers() {
+        let mut g = ["RTX 3090", "RTX 3090", "RX 6600"].map(|n| Gpu {
+            name: n.into(),
+            ..Default::default()
+        });
+        number(&mut g);
+        assert_eq!(g.map(|g| g.name), ["RTX 3090", "RTX 3090 #2", "RX 6600"]);
+    }
 
     #[test]
     fn names() {

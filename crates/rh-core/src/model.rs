@@ -549,16 +549,6 @@ pub struct TempLimit {
 }
 
 impl TempLimit {
-    pub fn level(&self, temp: f32) -> Level {
-        if temp >= self.act {
-            Level::Act
-        } else if temp >= self.warn {
-            Level::HeadsUp
-        } else {
-            Level::Calm
-        }
-    }
-
     /// "58 / 95°C": the reading next to the point where the part throttles.
     pub fn show(&self, temp: f32) -> String {
         format!("{temp:.0} / {:.0}°C", self.act)
@@ -589,6 +579,20 @@ pub struct Lamp {
     pub unwatched: Vec<String>,
     /// Nothing at all could be read: calm would be a guess.
     pub blind: bool,
+}
+
+impl Lamp {
+    /// What the lamp says about one rule, acknowledged or not, so a reading
+    /// is amber or red only when the lamp agrees.
+    pub fn level_of(&self, key: &str) -> Level {
+        self.reasons
+            .iter()
+            .chain(&self.acked)
+            .filter(|r| r.key == key)
+            .map(|r| r.level)
+            .max()
+            .unwrap_or_default()
+    }
 }
 
 /// Another machine's lamp, read from its daemon.

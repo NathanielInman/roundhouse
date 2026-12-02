@@ -359,7 +359,8 @@ drawer or not. The key stays `cpu.temp`, so history sees no new event when
 the name changes.
 
 Every client shows a temperature against its act line ("58 / 95°C"), the
-drawer colors it green, amber or red by where it sits, and a lamp reason
+drawer colors it by what the lamp says about it (so a boost that touches the
+limit is not red while the lamp is calm), and a lamp reason
 names the limit ("CPU is at 87°C (limit 95°C)"), so the number
 answers whether it is fine without a lookup.
 
@@ -402,7 +403,9 @@ the first `:hover` rule, and every `@define-color` (an `accent` or `frost`
 color becomes the drawer's accent). From those it derives the panel, dim
 text, tile and border tokens. Layers, lowest first: built-in
 `style.css`, the bar-derived tokens, the user's `~/.config/roundhouse/style.css`.
-The drawer watches all three files and the config and restyles on change.
+The drawer watches all three files and the config and restyles on change; a
+change of `drawer.tabs` has it exit once hidden, for the next click to start
+one with the new tabs.
 
 ## Other machines
 

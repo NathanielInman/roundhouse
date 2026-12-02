@@ -94,6 +94,8 @@ pub struct Drawer {
     stage: Stage,
     spring: Spring,
     visible: Cell<bool>,
+    /// The config asks for other tabs than these; exit once hidden.
+    outdated: Cell<bool>,
     snap: RefCell<Option<Snapshot>>,
     cfg: RefCell<Config>,
     lamp: gtk::Label,
@@ -215,15 +217,15 @@ fn level_class(pct: f32, warn: f32, act: f32) -> &'static str {
     }
 }
 
-/// Shows a temperature against its limit, green, amber or red by where it
-/// sits.
-fn set_temp(w: &gtk::Label, temp: Option<f32>, limit: TempLimit) {
+/// Shows a temperature against its limit, green, amber or red by what the
+/// lamp says about it: a CPU boosting to its limit for a second is not red.
+fn set_temp(w: &gtk::Label, temp: Option<f32>, limit: TempLimit, level: Level) {
     w.set_label(&temp.map(|t| limit.show(t)).unwrap_or_default());
     for c in ["calm", "heads-up", "act"] {
         w.remove_css_class(c);
     }
-    if let Some(t) = temp {
-        w.add_css_class(limit.level(t).as_str());
+    if temp.is_some() {
+        w.add_css_class(level.as_str());
     }
 }
 
@@ -810,6 +812,7 @@ impl Drawer {
             stage,
             spring,
             visible: Cell::new(false),
+            outdated: Cell::new(false),
             snap: RefCell::new(None),
             cfg: RefCell::new(cfg),
             lamp,
@@ -932,6 +935,14 @@ impl Drawer {
                 let (cfg, _) = Config::load_over(&self.cfg.borrow());
                 self.stage
                     .set_geometry(cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
+                // The tabs are built once: a drawer with other tabs is a new
+                // drawer, which the daemon starts on the next click.
+                if cfg.drawer.tabs != self.cfg.borrow().drawer.tabs {
+                    self.outdated.set(true);
+                    if !self.visible.get() {
+                        std::process::exit(0);
+                    }
+                }
                 *self.cfg.borrow_mut() = cfg;
             }
         }
@@ -1051,6 +1062,9 @@ impl Drawer {
             if let Some(d) = w.upgrade() {
                 if !d.visible.get() {
                     d.window.set_visible(false);
+                    if d.outdated.get() {
+                        std::process::exit(0);
+                    }
                 }
             }
         });
@@ -1203,6 +1217,9 @@ impl Drawer {
             &p.cpu.aside,
             m.cpu.temp,
             cfg.lamp.cpu_temp(m.cpu.temp_limit),
+            s.lamp
+                .level_of("cpu.temp")
+                .max(s.lamp.level_of("cpu.throttle")),
         );
         p.cpu.value.set_label(&format!("{:.0}", m.cpu.usage));
         p.cpu.unit.set_label(&match m.cpu.mhz {
@@ -1233,7 +1250,14 @@ impl Drawer {
                 p.gpu
                     .title
                     .set_label(&format!("GPU · {}", g.name.to_uppercase()));
-                set_temp(&p.gpu.aside, g.temp, cfg.lamp.gpu_temp(g.temp_limit));
+                set_temp(
+                    &p.gpu.aside,
+                    g.temp,
+                    cfg.lamp.gpu_temp(g.temp_limit),
+                    s.lamp
+                        .level_of(&format!("gpu:{}", g.name))
+                        .max(s.lamp.level_of(&format!("gpu.throttle:{}", g.name))),
+                );
                 p.gpu.value.set_label(
                     &g.usage
                         .map(|u| format!("{u:.0}"))
@@ -1483,7 +1507,8 @@ impl Drawer {
                 (DiskKind::OnDemand, _) => ("not mounted, not woken".to_string(), ""),
                 (_, Some(temp)) => {
                     let limit = t.drive_temp(d.temp_limit);
-                    (limit.show(temp), limit.level(temp).as_str())
+                    let level = s.lamp.level_of(&format!("drive:{}", d.name));
+                    (limit.show(temp), level.as_str())
                 }
                 _ => (String::new(), ""),
             };
@@ -1528,7 +1553,10 @@ impl Drawer {
                     right,
                     right_class,
                     meter: Some(pct as f64 / 100.0),
-                    meter_class: level_class(pct, t.disk_warn, t.disk_act),
+                    meter_class: match s.lamp.level_of(&format!("fs:{}", f.mounts[0])) {
+                        Level::Calm => "",
+                        l => l.as_str(),
+                    },
                     ..Default::default()
                 });
             }
