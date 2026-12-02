@@ -17,9 +17,11 @@ for whatever you change.
 
 ## Build and test
 
-`cargo build --workspace --locked`, `cargo test --workspace --locked` and
-`cargo clippy --workspace --all-targets`. The drawer needs gtk4-layer-shell;
-`.github/scripts/gtk4-layer-shell.sh` is how CI gets it.
+`cargo fmt --all -- --check`, `cargo build --workspace --locked`,
+`cargo test --workspace --locked` and
+`cargo clippy --workspace --all-targets --locked -- -D warnings`. The drawer
+needs gtk4-layer-shell; `.github/scripts/gtk4-layer-shell.sh` is how CI gets
+it.
 
 Parsers are pure functions over text and are tested against real output
 (`/proc/stat`, mountinfo, waybar CSS and JSONC, compositor replies). Add a
@@ -79,10 +81,11 @@ hold it to `checked`. Building is not working: off Linux the collectors are
 empty and the lamp reads `offline`.
 
 - Turn the hook on once per clone: `git config core.hooksPath .githooks`.
-  Before a push it runs clippy for every platform checked (needs
+  Before a push it runs `cargo fmt --all -- --check` and clippy (`-D warnings`)
+  for the host and every platform checked (needs
   `rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin` and, for
-  crates with C code, `mingw-w64-gcc`). A failure there is a broken build on
-  that platform: fix it, don't push past it with `--no-verify`.
+  crates with C code, `mingw-w64-gcc`). Fix any failure there rather than
+  pushing past it with `--no-verify`.
 - Code for one platform goes behind `#[cfg(...)]`, helpers included: a
   function only Linux calls is dead code on Windows, and `-D warnings` fails
   the build there.

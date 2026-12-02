@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Before a push: clippy for every platform this repo must build on (`checked`
-# in docs/assets/suite.toml, else `platforms`; all three when there is
-# neither), so a Windows or
-# macOS break shows up here instead of in CI. Linux is built by the normal
-# checks. Turned on per clone with `git config core.hooksPath .githooks`.
+# Before a push: fmt check, plus clippy for the host and every platform this
+# repo must build on (`checked` in docs/assets/suite.toml, else `platforms`;
+# all three when there is neither), so formatting or Windows/macOS breaks show
+# up here instead of in CI. Turned on per clone with
+# `git config core.hooksPath .githooks`.
 # Needs `rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin` and,
 # for crates with C code, mingw-w64-gcc.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+echo "pre-push: fmt" >&2
+if ! cargo fmt --all -- --check; then
+  echo "error: unformatted Rust files; run 'cargo fmt --all' before pushing" >&2
+  exit 1
+fi
 suite=docs/assets/suite.toml
 if [[ -f $suite ]]; then
   platforms="$(python3 -c 'import sys, tomllib; t = tomllib.load(open(sys.argv[1], "rb")); print(" ".join(t.get("checked") or t.get("platforms", [])))' "$suite")"
@@ -16,10 +21,22 @@ else
 fi
 run=()
 command -v lowprio >/dev/null && run=(lowprio)
+echo "pre-push: clippy (host)" >&2
+if ! "${run[@]}" cargo clippy --workspace --all-targets --locked -- -D warnings; then
+  echo "error: host clippy failed; fix warnings before pushing" >&2
+  exit 1
+fi
+host_os="$(uname -s)"
 for p in $platforms; do
   case $p in
-    windows) target=x86_64-pc-windows-gnu ;;
-    macos) target=aarch64-apple-darwin ;;
+    windows)
+      [[ $host_os == MINGW* || $host_os == MSYS* || $host_os == CYGWIN* ]] && continue
+      target=x86_64-pc-windows-gnu
+      ;;
+    macos)
+      [[ $host_os == Darwin ]] && continue
+      target=aarch64-apple-darwin
+      ;;
     *) continue ;;
   esac
   if ! rustup target list --installed | grep -qx "$target"; then
