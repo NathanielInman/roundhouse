@@ -181,14 +181,24 @@ mod tests {
         });
         let cfg = Config::default();
         let l = line(&s, &cfg);
-        assert_eq!(l.text, cfg.bar.icon);
+        assert_ne!(l.text, cfg.bar.icon);
         assert_eq!(l.class, "act");
         assert!(l.tooltip.contains("96% full &amp; &lt;rising&gt;"));
     }
 
     #[test]
-    fn each_level_can_have_its_own_glyph() {
+    fn each_level_has_its_own_glyph() {
         let mut cfg = Config::default();
+        let b = &cfg.bar;
+        let all = [
+            Some(&b.icon),
+            b.icon_heads_up.as_ref(),
+            b.icon_act.as_ref(),
+            b.icon_offline.as_ref(),
+        ];
+        for (i, a) in all.iter().enumerate() {
+            assert!(a.is_some() && !all[..i].contains(a));
+        }
         cfg.bar.icon_act = Some("!".into());
         cfg.bar.icon_session = Some("R".into());
         let mut s = Snapshot::default();
@@ -197,7 +207,8 @@ mod tests {
         assert_eq!(line(&s, &cfg).text, "R");
         s.lamp.level = Level::Act;
         assert_eq!(line(&s, &cfg).text, "!");
-        // Unset levels fall back to the plain icon.
+        // An unset one falls back to the plain icon.
+        cfg.bar.icon_heads_up = None;
         s.lamp.level = Level::HeadsUp;
         assert_eq!(line(&s, &cfg).text, cfg.bar.icon);
         cfg.bar.icon_offline = Some("x".into());

@@ -9,9 +9,9 @@ The README is the tour; this is the spec.
 
 1. **One lamp.** The bar module is a single dot (and a pinned number only
    if you ask for one). Its color says whether anything needs you; the
-   tooltip and the drawer say why. `bar.icon_heads_up`, `icon_act`,
-   `icon_offline` and `icon_session` give each state its own glyph, so the
-   lamp also reads without color.
+   tooltip and the drawer say why. Each state has its own glyph
+   (`bar.icon_heads_up`, `icon_act`, `icon_offline`, and `icon_session` if
+   you set one), so the lamp also reads without color.
 2. **Answers, not numbers.** Each tab answers one question ("why is it
    slow?", "where did my space go?"). Raw counters are there to back the
    answer up.
@@ -402,7 +402,11 @@ font family on `*` or `window#waybar`, the background and text color of
 `window#waybar`, the first border color on a module rule, the background of
 the first `:hover` rule, and every `@define-color` (an `accent` or `frost`
 color becomes the drawer's accent). From those it derives the panel, dim
-text, tile and border tokens. Layers, lowest first: built-in
+text, tile and border tokens. The lamp's colors are the bar's `critical`,
+`warning` and `good` (or `red`, `yellow`, `green`) when it names them, else
+the built-in ones; those and dim text are moved toward black or white until
+they read at 5:1 on the panel, so amber works on a light bar too. Type is
+sized in pt, which follows the desktop's text scaling. Layers, lowest first: built-in
 `style.css`, the bar-derived tokens, the user's `~/.config/roundhouse/style.css`.
 The drawer watches all three files and the config and restyles on change; a
 change of `drawer.tabs` has it exit once hidden, for the next click to start
