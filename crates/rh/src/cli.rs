@@ -584,9 +584,10 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     }
     let m = &s.machine;
     println!(
-        "{} · {} · linux {} · up {}",
+        "{} · {} · {} {} · up {}",
         s.host.name,
         s.host.os,
+        std::env::consts::OS,
         s.host.kernel,
         rh_core::duration(s.host.uptime)
     );

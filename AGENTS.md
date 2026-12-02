@@ -72,12 +72,14 @@ Commits are conventional, scoped by area: `anchor`, `core`, `collect`,
 
 ## Platforms
 
-The suite targets Linux, Windows and macOS. `platforms` in
-`docs/assets/suite.toml` lists where this app builds today, and `planned`
-what a port still owes; CI and the pre-push hook hold it to `platforms`.
+The suite targets Linux, Windows and macOS. In `docs/assets/suite.toml`,
+`platforms` lists where this app works today, `planned` where a port still
+has to take it, and `checked` where it must build; CI and the pre-push hook
+hold it to `checked`. Building is not working: off Linux the collectors are
+empty and the lamp reads `offline`.
 
 - Turn the hook on once per clone: `git config core.hooksPath .githooks`.
-  Before a push it runs clippy for every platform listed (needs
+  Before a push it runs clippy for every platform checked (needs
   `rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin` and, for
   crates with C code, `mingw-w64-gcc`). A failure there is a broken build on
   that platform: fix it, don't push past it with `--no-verify`.
