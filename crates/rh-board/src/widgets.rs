@@ -268,6 +268,8 @@ pub struct RowData {
     pub head: bool,
     /// Faded: something that just went away and is about to leave the list.
     pub dim: bool,
+    /// What hovering says; empty for nothing.
+    pub tip: String,
 }
 
 pub struct Row {
@@ -315,6 +317,8 @@ impl Row {
         self.name.set_label(&d.name);
         self.detail.set_label(&d.detail);
         self.right.set_label(&d.right);
+        self.root
+            .set_tooltip_text(Some(d.tip.as_str()).filter(|t| !t.is_empty()));
         for c in ["calm", "heads-up", "act"] {
             self.right.remove_css_class(c);
         }

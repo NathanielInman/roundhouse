@@ -706,8 +706,10 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     if let Some(g) = &n.gateway {
         way.push(format!("router {}", reach(g)));
     }
-    if let Some(i) = &n.internet {
-        way.push(format!("internet {}", reach(i)));
+    match &n.internet {
+        Some(i) => way.push(format!("internet {}", reach(i))),
+        None if !n.probed => {}
+        None => way.push("internet check off (network.internet_check)".into()),
     }
     if let Some(d) = &n.dns {
         way.push(format!("dns {}", reach(d)));

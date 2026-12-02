@@ -398,10 +398,14 @@ fn path_rows(n: &rh_core::model::Network, show_ip: bool, units: &str) -> Vec<Row
     if let Some(d) = &n.dns {
         rows.push(hop("DNS", d, format!("looks up {}", d.target)));
     }
-    if n.internet.is_none() {
+    if n.probed && n.internet.is_none() {
         rows.push(RowData {
             name: "Internet".into(),
-            detail: "not checked (network.internet_check)".into(),
+            detail: "check is off, so untested past the router".into(),
+            tip: "Off by default because it contacts the internet. To ping an outside \
+                  address and test DNS, set internet_check = true under [network] in \
+                  config.toml."
+                .into(),
             ..Default::default()
         });
     }
