@@ -358,7 +358,8 @@ The drawer watches all three files and the config and restyles on change.
 ## Other machines
 
 `remote.listen` makes a daemon serve a read-only view of itself (host name,
-lamp, recording session) over TCP on one address, port 7461 by default.
+lamp without the reasons other machines lit, recording session) over TCP on
+one address, port 7461 by default.
 `0.0.0.0` and `::` are refused: the address is meant to be private, such as
 a tailnet IP. Each connection sends one line,
 `{"cmd":"lamp","token":"..."}`, and gets `{"ok":true,"view":{...}}` back

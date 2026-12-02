@@ -24,6 +24,9 @@ const DISK_MARGIN: f32 = 1.0;
 const PRESSURE_MARGIN: f32 = 2.0;
 const FREE_MARGIN: f32 = 1.0;
 
+/// How the keys of reasons that came from other machines start.
+pub const REMOTE_KEY: &str = "remote:";
+
 /// Bad frames per minute on one link before it is worth a light.
 const LINK_ERRORS: u64 = 10;
 /// Down-and-up cycles per minute before a link counts as flapping.
@@ -348,7 +351,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         if h.online {
             if let Some((level, text)) = h.reasons.first() {
                 r.push(
-                    format!("remote:{}", h.name),
+                    format!("{REMOTE_KEY}{}", h.name),
                     *level,
                     "network",
                     format!("{}: {text}", h.name),
@@ -357,7 +360,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             }
         } else if h.ever {
             r.push(
-                format!("remote:{}", h.name),
+                format!("{REMOTE_KEY}{}", h.name),
                 Level::HeadsUp,
                 "network",
                 format!("{} is not answering", h.name),

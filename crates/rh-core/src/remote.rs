@@ -29,11 +29,27 @@ pub struct View {
     pub now: f64,
 }
 
+/// What a lamp says about its own machine: without the reasons other
+/// machines lit. Two machines that watch each other would otherwise hand the
+/// same reason back and forth forever.
+fn own(lamp: &Lamp) -> Lamp {
+    let reasons: Vec<_> = lamp
+        .reasons
+        .iter()
+        .filter(|r| !r.key.starts_with(crate::lamp::REMOTE_KEY))
+        .cloned()
+        .collect();
+    Lamp {
+        level: reasons.iter().map(|r| r.level).max().unwrap_or_default(),
+        reasons,
+    }
+}
+
 impl View {
     pub fn of(s: &Snapshot) -> View {
         View {
             host: s.host.clone(),
-            lamp: s.lamp.clone(),
+            lamp: own(&s.lamp),
             session: s.session.clone(),
             now: s.now,
         }
@@ -143,21 +159,25 @@ pub fn ask(addr: &str, token: &str) -> Option<View> {
 /// Folds an answer (or its absence) into what the drawer shows for a host.
 pub fn fold(prev: Option<&RemoteHost>, name: &str, addr: &str, view: Option<View>) -> RemoteHost {
     match view {
-        Some(v) => RemoteHost {
-            name: name.into(),
-            addr: addr.into(),
-            online: true,
-            ever: true,
-            hostname: v.host.name,
-            level: v.lamp.level,
-            reasons: v
-                .lamp
-                .reasons
-                .into_iter()
-                .map(|r| (r.level, r.text))
-                .collect(),
-            session: v.session.is_some(),
-        },
+        Some(v) => {
+            // A daemon from before 0.5 serves its watched machines' reasons
+            // too.
+            let lamp = own(&v.lamp);
+            RemoteHost {
+                name: name.into(),
+                addr: addr.into(),
+                online: true,
+                ever: true,
+                hostname: v.host.name,
+                level: lamp.level,
+                reasons: lamp
+                    .reasons
+                    .into_iter()
+                    .map(|r| (r.level, r.text))
+                    .collect(),
+                session: v.session.is_some(),
+            }
+        }
         None => RemoteHost {
             name: name.into(),
             addr: addr.into(),
@@ -224,6 +244,57 @@ mod tests {
         assert!(
             answer(r#"{"cmd":"lamp","token":"s3cret"}"#, "s3cret", &starting).contains("starting")
         );
+    }
+
+    /// Two machines watching each other: a reason one lit must not come
+    /// back from the other, and must clear on both when its cause does.
+    #[test]
+    fn mutual_watchers_do_not_latch() {
+        use crate::config::LampConfig;
+        use crate::lamp::evaluate;
+        let t = LampConfig::default();
+        let full = |pct: u64| {
+            let mut s = Snapshot {
+                now: 1.0,
+                ..Default::default()
+            };
+            s.disks.push(crate::model::Disk {
+                name: "nvme0n1".into(),
+                filesystems: vec![crate::model::Filesystem {
+                    mounts: vec!["/".into()],
+                    total: 100,
+                    used: pct,
+                    avail: 100 - pct,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            s
+        };
+        let (mut a, mut b) = (full(96), full(10));
+        let round = |a: &mut Snapshot, b: &mut Snapshot| {
+            let (va, vb) = (View::of(a), View::of(b));
+            a.remotes = vec![fold(None, "bee", "b", Some(vb))];
+            b.remotes = vec![fold(None, "ay", "a", Some(va))];
+            a.lamp = evaluate(a, &t);
+            b.lamp = evaluate(b, &t);
+        };
+        for _ in 0..4 {
+            round(&mut a, &mut b);
+        }
+        assert_eq!(a.lamp.reasons.len(), 1);
+        assert_eq!(b.lamp.reasons[0].text, "ay: / is 96% full");
+        a.disks = full(10).disks;
+        for _ in 0..2 {
+            round(&mut a, &mut b);
+        }
+        assert_eq!(a.lamp.level, Level::Calm);
+        assert_eq!(b.lamp.level, Level::Calm);
+        // A peer that still serves them is filtered on the way in.
+        let mut v = view();
+        v.lamp.reasons[0].key = "remote:bee".into();
+        let h = fold(None, "ay", "a", Some(v));
+        assert_eq!((h.level, h.reasons.len()), (Level::Calm, 0));
     }
 
     #[test]
