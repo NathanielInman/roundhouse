@@ -63,16 +63,23 @@ flowchart LR
 | Recording session | `~/.local/state/roundhouse/session.json` | `ROUNDHOUSE_STATE_DIR` |
 | Drawer binary | `rh-board` next to `rh`, else on `PATH` | `ROUNDHOUSE_BOARD` |
 
-The config is read key by key. A key that does not exist, has the wrong type
-or a value that means nothing (`pin = "cpu.tmp"`) is left out and said in the
-bar's tooltip, the drawer and `rh doctor`; every other key applies. A file
-that is not TOML at all, such as one being edited, leaves a running daemon
-and drawer on the config they had.
+The config is read key by key, including each `[[remote.hosts]]` entry. A key
+that does not exist, has the wrong type or a value that means nothing
+(`pin = "cpu.tmp"`) is left out and said in the bar's tooltip, the drawer and
+`rh doctor`; invalid enum values reset to defaults, bad remote entries are
+dropped, and every other key applies. Parse errors never include configured
+`token` strings. An unreadable file or broken TOML leaves a running daemon and
+drawer on the config they had.
 
-The runtime directory is mode 0700 and the socket 0600. The daemon holds
-`daemon.lock` (flock) while it runs, so two started at once (both bar modules
-after an upgrade) cannot both bind the socket: the second exits with status
-75, not 1. `packaging/systemd/roundhouse.service` uses `Restart=always`
+The runtime and state directories are verified or created as real directories
+owned by the effective UID with mode 0700, and the socket is 0600. State files
+(`history.jsonl`, `acks.json`, `session.json`, `daemon.log`, `board.log`, and
+`daemon.lock`) are opened with mode 0600 and `O_NOFOLLOW`. The daemon checks
+both binary replacement and socket `(dev, ino)` ownership before unlinking
+`rh.sock` on exit or signal, so it never removes another daemon's socket. It
+holds `daemon.lock` (flock) while it runs, so two started at once (both bar
+modules after an upgrade) cannot both bind the socket: the second exits with
+status 75, not 1. `packaging/systemd/roundhouse.service` uses `Restart=always`
 with `RestartPreventExitStatus=75` and `SuccessExitStatus=75`, so whichever
 daemon starts first (the unit, the bar, a click) is the one, and the unit
 neither loops nor reports a failure when it is not. It also brings the
@@ -96,14 +103,14 @@ at once, so the drawer never opens on old data for long.
 | NVIDIA | NVML, loaded at runtime once | every sample |
 | AMD | `/sys/class/drm/card*/device` (`gpu_busy_percent`, `mem_info_vram_*`); names from `pci.ids` | every sample |
 | Network | `/sys/class/net/*/statistics`, `speed` and `carrier_changes` for interfaces with a `device` link (no loopback, bridges or veths), counted per interface so a replugged NIC never spikes the total; `/proc/net/wireless` for Wi-Fi signal | every sample |
-| Way out | `/proc/net/route` and `ipv6_route` for the default route, IPv4's if there is one, else IPv6's, with or without a gateway (PPP has none); an ICMP echo to the gateway on an unprivileged ping socket; opt-in (`network.internet_check`), an echo to `probe_host` and a lookup of `probe_name` through the system resolver; each with a 2 s deadline and failed only after two misses in a row | on a helper thread, every 10 s open, 30 s closed |
+| Way out | `/proc/net/route` and `ipv6_route` for the default route, IPv4's if there is one, else IPv6's, with or without a gateway (PPP has none), skipping route updates if neither proc file opens; an ICMP echo to the gateway on an unprivileged ping socket; opt-in (`network.internet_check`), an echo to `probe_host` and a lookup of `probe_name` through the system resolver; each (and default-route loss) with a 2 s deadline and failed only after two misses in a row | on a helper thread, every 10 s open, 30 s closed |
 | Tunnels | interfaces with no `device` link that are WireGuard (`DEVTYPE=wireguard`), tun (`tun_flags`) or PPP (type 512), with addresses from `getifaddrs`; a tunnel is the way out when the kernel picks its address for internet traffic (a UDP socket connected to a documentation address, which sends nothing and follows `0.0.0.0/1` splits and policy routing), else it reads "for its own networks only", and with no traffic it reads "idle"; listed apart from throughput, since their traffic also crosses a real link | every sample |
 | Tailscale | `GET /localapi/v0/status` on tailscaled's socket, when it exists, with a 2 s deadline: state, its addresses, peers online | with the way-out probes |
 | Public IP | a STUN binding request (RFC 5389) to each `network.stun` server over IPv4 from one socket, and to the first over IPv6, on a helper thread; the reply must carry our random transaction ID. Two servers seeing the same port means the NAT keeps one mapping per socket. Opt-in with `network.public_ip`. The drawer shows it only on the Network tab, as "hidden" until "Show public IP" is clicked, and hides it again after 15 s or when the drawer closes, so a screenshot or a shared screen does not give it away; `rh status` needs `--show-ip` (`--json` always carries it) | while open, at most once a minute |
 | Storage | `/proc/self/mountinfo` and `statvfs` | while open, else every 30 s |
-| Arrays | `/sys/block/md*/md/degraded`, `/sys/fs/btrfs/*/devinfo/*/{missing,error_stats}`, `/proc/spl/kstat/zfs/*/state` | with storage |
-| OOM kills | `oom_kill` in `/proc/vmstat` | every sample |
-| Failed units | `ListUnitsFiltered` on systemd over the system and session buses' sockets, spoken directly, with a 2 s deadline; units in systemd's `transient` directories and scopes are left out | on a helper thread, every 10 s open, 60 s closed |
+| Arrays | `/sys/block/md*/md/{degraded,array_state}`, `/sys/fs/btrfs/*/devinfo/*/{missing,error_stats}`, `/proc/spl/kstat/zfs/*/state`, each with a severity rank | with storage |
+| OOM kills | `oom_kill` in `/proc/vmstat`, counting cumulative deaths across the window as `oom_total` | every sample |
+| Failed units | `ListUnitsFiltered` on systemd over the system and session buses' sockets, spoken directly, with a 2 s deadline; units in systemd's `transient` directories and scopes are left out. On failure it keeps prior units, retries at open-drawer cadence while stale, and adds `units` to `lamp.unwatched` after three misses in a row | on a helper thread, every 10 s open, 60 s closed |
 | Memory by app | `/proc/*/cgroup` and cgroup v2 files | while open only |
 | CPU by app | the same walk; each cgroup's `cpu.stat`, `cpu.weight`, `cpu.idle`, `cpu.max` and `cpu.pressure`; `/proc/<pid>/stat` for commands and for processes in a shared scope | while open, and while the CPU is within 3°C of its heads-up line |
 | Network by app | netlink `NETLINK_SOCK_DIAG` dumps (what `ss` reads, no privilege needed): TCP connections with `tcp_info`, connected UDP sockets; socket inodes to processes through `/proc/*/fd`, every 5 s or within 1 s while a busy socket has no known owner | while open only |
@@ -111,16 +118,26 @@ at once, so the drawer never opens on old data for long.
 | Audio streams | `/proc/asound/cards`, `card*/pcm*/sub*/status` and `hw_params` (running streams, rate, format, owner); `seq/clients` (MIDI devices) | every sample |
 | PipeWire | its native socket (`$XDG_RUNTIME_DIR/pipewire-0`), spoken directly: bind the profiler, read quantum, DSP load and xrun counts | on a helper thread while open or during a recording session |
 
-The sampler and the remote watcher are what the daemon is for, so if either
-panics the daemon exits with status 101 instead of staying up with a frozen
-lamp; systemd or the bar starts a fresh one. A panic in the PipeWire watcher
+The sampler, the remote watcher, and a freshness watchdog are what the daemon
+is for. If the sampler or remote watcher panics, or if no sample finishes for
+30 seconds of uptime, the daemon removes only its owned socket, tells open
+drawers to quit, and exits with status 101 so systemd or `rh bar` starts a
+fresh one instead of serving a frozen lamp. A panic in the PipeWire watcher
 counts as a lost connection.
+
+To prevent zombies, CLI callers launch the daemon via a double fork inside a
+new session and immediately reap the intermediate child. `rh bar` sets a 10 s
+read timeout waiting for the first bar line and a 30 s active timeout while
+the daemon sends keepalive lines every 10 s, printing an `offline` line with the
+stall reason if no line arrives in time.
 
 `rh status` asks for a `full` snapshot: with the drawer closed, the sampler
 takes two deep samples 400 ms apart (rates are the difference between two)
 and goes back to the lamp's inputs. It adds what an open drawer collects by
 app and the ports, but does not ask STUN servers, probe the way out sooner or
-bind PipeWire's profiler.
+bind PipeWire's profiler. When the daemon is stopped or rejects a stale
+snapshot (past 30 s), `rh status` prints a note explaining why and falls back
+to a one-shot local sample.
 
 Sparklines keep the last 60 samples, and `machine.times` says when each was
 taken. The drawer draws them against time over the last minute, so the
@@ -139,23 +156,26 @@ was due, not after the work finished.
   filesystem's own root (`/scratch`, not its `/tmp` bind), else the shortest
   path.
 - Filesystems group into their physical disk through device-mapper slaves and
-  partition parents. The disk's model comes from `device/model`.
+  partition parents, keyed by `(disk, major:minor)`. The disk's model comes from
+  `device/model`.
 - Only the mount a path leads to counts. mountinfo also lists mounts another
   one hides (a share mounted over a local directory, an automount over a
-  share), so each path is walked through the mount tree by id, and a hidden
-  mount is left out: asking about its path would ask, or wake, what covers
-  it.
-- Filesystems are sized on helper threads, local ones too (a failing disk or
-  a FUSE process hangs a query as well as a share does), all under one
-  300 ms deadline. A share's answer records how long it took (over 300 ms is
-  "slow"). A filesystem that keeps its thread busy past two seconds, or
-  answers with an error, is marked "not answering" and keeps its last known
-  size; from then on no sample waits for it. One that never gave a size is
-  still listed, unless the error is that it is not ours to look at. It never
-  counts toward the lamp. While a share is stale, its server (`addr=` from the mount options, else
-  the host in the source) is pinged every 10 s, so the drawer can say "not
-  answering, but rime is up" (the share is the problem) or "rime is
-  unreachable" (the server or the network is).
+  share) as well as chroots without `/` or stacked roots, so each path is
+  walked through the mount tree by id, and a hidden mount is left out: asking
+  about its path would ask, or wake, what covers it.
+- Filesystems are sized on helper threads keyed by `(mount_id, path)` with
+  stale entries pruned, local ones too (a failing disk or a FUSE process hangs
+  a query as well as a share does), all under one 300 ms deadline. A share's
+  answer records how long it took (over 300 ms is "slow"). A filesystem that
+  keeps its thread busy past two seconds, or answers with an error, is marked
+  "not answering" and keeps its last known size; from then on no sample waits
+  for it. One that never gave a size is still listed, unless the error is that
+  it is not ours to look at. A local filesystem that goes stale keeps its last
+  size and raises a `HeadsUp` (`fs.stale:{mount}`), while a stale network share
+  still counts nothing toward the lamp. While a share is stale, its server
+  (`addr=` from the mount options, else the host in the source) is pinged every
+  10 s, so the drawer can say "not answering, but rime is up" (the share is the
+  problem) or "rime is unreachable" (the server or the network is).
 - An `autofs` mount point with nothing mounted on it is listed as "on
   demand" and is never touched.
 
@@ -275,10 +295,10 @@ the drawer shows reasons as links to that tab.
 
 | Rule | Heads-up | Act |
 |---|---|---|
-| Filesystem use | `disk_warn` (85%), with under `disk_ample_gb` (200) GiB free | `disk_act` (95%) |
+| Filesystem use | `disk_warn` (85%), with under `disk_ample_gb` (200) GiB free (`0` disables exemption) | `disk_act` (95%) |
 | Inodes | `disk_warn` of them used, where the filesystem has a fixed number | `disk_act` |
-| Turned read-only | | a local filesystem read-only as a whole after having been writable, or in ext4's emergency read-only mode: what an error does to one |
-| Arrays | a btrfs filesystem with device errors logged | a degraded md array, a btrfs filesystem missing a device, a ZFS pool that is not `ONLINE` |
+| Turned read-only | a local filesystem read-only (`ro` without an explicit `ro` mount option, or ext4 emergency mode), detected statelessly | a local filesystem read-only as a whole or in emergency mode: what an error does to one |
+| Arrays | a btrfs filesystem with device errors logged | a degraded, broken or inactive md array, a btrfs filesystem missing a device, a ZFS pool that is not `ONLINE` |
 | OOM kills | any in the last ten minutes | |
 | Failed units | a failed systemd unit, system or user, unless it is a one-off from `systemd-run` (`lamp.units = false` turns this off) | |
 | Drive temperature | `drive_temp_warn` (limit - 10°C) | `drive_temp_act` (limit) |
@@ -313,31 +333,47 @@ chatter:
 | Release | A condition must stay clear for `release` seconds (30) before the lamp falls, one level at a time. |
 
 Each reason carries a `key` naming its rule (`cpu.temp`, `fs:/data`,
-`drive:nvme0n1`, `gpu:RTX 3080`, `mem.pressure`), stable across samples.
-`rh status` without a daemon has no history and shows the bare rules.
+`drive:nvme0n1`, `gpu:<id>`, `mem.pressure`, where GPU keys use hardware PCI
+bus ID or sysfs device name so identical GPUs stay distinct), stable across
+samples, plus a `rank: u64` ordering severity within a level (disk fullness,
+temperature degrees over `act`, array errors/missing devices, cumulative
+`oom_total`). Envelope attack/sustain/release timers, timed acks, settle
+windows, and auto-session release all use monotonic uptime so wall-clock
+adjustments never stick or expire rules early. `rh status` without a daemon
+has no history and shows the bare rules.
 
 ### Acknowledging
 
 `rh ack` lists what is lit. `rh ack WHAT` (a key, or words only one reason
 has) or a reason's Ack button in the drawer acknowledges it: it moves from
 `lamp.reasons` to `lamp.acked`, stays listed and dimmed, and no longer lights
-the lamp. The acknowledgement ends when the condition clears or reaches a
-higher level than it was acknowledged at, so it cannot hide a new problem.
-`--for 7d` gives it a time limit instead, and then it outlives the condition
-clearing (but not getting worse), for things that come and go. `rh unack` and
-the drawer's Undo take it back.
+the lamp. The acknowledgement ends when the condition clears, reaches a
+higher `level` or higher `rank` within the same level than it was
+acknowledged at, so it cannot hide a worsening fault. `--for 7d` gives it a
+time limit instead, and then it outlives the condition clearing (but not
+getting worse), for things that come and go. `rh unack` and the drawer's Undo
+take it back.
 
-They are kept in `$ROUNDHOUSE_STATE_DIR/acks.json` across restarts. Since a
-share or another machine takes a while to be read after a start, a condition
-that has not shown up counts as cleared only after ten minutes.
+In the drawer, verdict rows remain anchored at their position while the
+drawer stays open and update text and state in place across 1 Hz ticks so an
+active click never jumps or gets dropped; Ack/Undo clicks apply optimistically
+and lock the button for 500 ms until the daemon confirms. If writing
+`$ROUNDHOUSE_STATE_DIR/acks.json` fails, the daemon reverts in-memory state
+and returns an error instead of diverging from disk. When an underlying source
+is temporarily unreadable (an offline/stale/blind remote host, a stale mount, a
+stale D-Bus bus, or unreadable disks), matching existing acknowledgements are
+kept past the ten-minute settle window instead of silently clearing.
 
 ### What it cannot see
 
 `lamp.unwatched` names what the machine gives no reading of, out of memory,
-memory pressure, CPU temperature and disks, and the drawer's last line and
-`rh status` say it: a kernel without PSI has no memory pressure rule. When
-all of them are missing (a platform with no collectors yet) `lamp.blind` is
-set and the bar shows `offline`, since calm would be a guess.
+memory pressure, CPU temperature, disks, and failed systemd units (`units`, when
+the D-Bus buses miss three polls in a row), and the bar tooltip, the drawer's
+last line and `rh status` say it: a kernel without PSI has no memory pressure
+rule. When all core subsystems (CPU, memory, memory pressure, and disks) are
+missing (a platform with no collectors yet) `lamp.blind` is set and the bar
+shows `offline`, since calm would be a guess. Missing `units` alone marks
+`units` unwatched without setting `blind`.
 
 ### Temperature limits
 
@@ -426,7 +462,9 @@ one with the new tabs.
 lamp without the reasons other machines lit, recording session) over TCP on
 one address, port 7461 by default.
 `0.0.0.0` and `::` are refused: the address is meant to be private, such as
-a tailnet IP. Each connection sends one line,
+a tailnet IP. If binding fails on startup (for instance before a tailnet
+interface is ready), the listener retries every 5 s, and refuses to serve
+samples older than 30 s. Each connection sends one line,
 `{"cmd":"lamp","token":"..."}`, and gets `{"ok":true,"view":{...}}` back
 when the token matches `remote.token` (compared in constant time); nothing
 is served without a token. A request has 2 s to arrive, however it trickles
@@ -436,13 +474,20 @@ daemon start.
 
 Each `[[remote.hosts]]` entry (`name`, `addr`, `token`) is asked on its own
 thread, with a deadline for resolving its name too, so one that is down does
-not delay the rest, every 5 s while the drawer is open or a host is not answering,
-and every 15 s otherwise. Each of a host's
-reasons lights this lamp at its level, under its name ("rime: /mnt/tank is
-96% full") and its key (`remote:rime:fs:/mnt/tank`). A host that answered
-before and missed two asks in a row is a heads-up, so an upgrade over there
-is not; one with `sleeps = true` is off or asleep and lights nothing. The
-Network tab lists the hosts.
+not delay the rest, every 5 s while the drawer is open or a host is not
+answering, failing auth, or stale, and every 15 s otherwise. Peer data is
+bounded and sanitized (`MAX_REASONS = 20`, `MAX_TEXT = 200`, `MAX_KEY = 100`,
+`MAX_HOST = 100`, stripping ANSI/control sequences and dropping keys beginning
+with `remote:`). Each of a host's reasons lights this lamp at its level, under
+its name ("rime: /mnt/tank is 96% full") and its key (`remote:rime:fs:/mnt/tank`).
+A peer that rejects the token sets `auth_failed` (`Act`), a peer reporting
+`lamp.blind` sets `blind` (`HeadsUp`), a peer whose `now` is more than 30 s off
+or frozen across checks sets `stale` (`HeadsUp`), and a `!sleeps` host that
+has never answered within 120 s sets `overdue` (`HeadsUp`). A host that
+answered before and missed two asks in a row is a heads-up, so an upgrade
+over there is not; one with `sleeps = true` is off or asleep and lights
+nothing. `rh doctor` probes `remote.listen` and every configured host in
+`[[remote.hosts]]`. The Network tab lists the hosts.
 
 Scripts reading `rh status --json` rely on the `lamp` shape (`level`, and
 `reasons` with `level`, `text`, `tab` and `key`), and other machines' daemons
@@ -453,12 +498,14 @@ them, the words of `level` included.
 ## History
 
 Each time what the lamp says changes (its level, which rules are lit at
-which level, the session) the daemon appends one JSON line to
-`$ROUNDHOUSE_STATE_DIR/history.jsonl`: time, level, reasons with their keys,
-and the session. A reason whose number changes ("87°C" to "88°C") is not a
-change, and a calm start after a restart is not an event. Past 1 MiB the file
-moves to `history.1.jsonl` and a new one starts. `rh history [--since 24h]
-[--json]` prints it; the Timeline tab will read it.
+which level, what is `acked`, the session) the daemon appends one JSON line to
+`$ROUNDHOUSE_STATE_DIR/history.jsonl`: time, level, `reasons` and `acked`
+with their keys, and the session. A reason whose number changes ("87°C" to
+"88°C") is not a change, and a calm start after a restart is not an event
+unless the last recorded entry before the restart was not plain calm, in which
+case recovery to calm is recorded. Past 1 MiB the file moves to
+`history.1.jsonl` and a new one starts. `rh history [--since 24h] [--json]`
+prints both lit and acknowledged reasons; the Timeline tab will read it.
 
 ## Recording sessions
 
@@ -512,12 +559,16 @@ request.
 ```
 
 Replies are `{"ok":true}` with optional `snapshot`, `version` or `error`.
-`ack` without `secs` lasts until the condition clears; both `ack` and `unack`
-reply with the snapshot after. `session` without `on` toggles, and its reply carries the snapshot after the
-change. A `ping` reply carries the daemon's `pid` (`rh doctor` says what it has cost)
-and when it `started` (so `rh history` does not
-call a stretch nobody watched calm) and `"stale":true` from a daemon whose binary an
-upgrade replaced. `quit` replies, tells the drawer to quit and exits.
+`ack` without `secs` lasts until the condition clears or worsens in rank; both
+`ack` and `unack` reply with the snapshot after (or error with state reverted if
+persisting fails). `session` without `on` toggles, and its reply carries the
+snapshot after the change. A `ping` reply carries the daemon's `pid`
+(`rh doctor` says what it has cost), when it `started` (so `rh history` does
+not call a stretch nobody watched calm), `sample_age` (seconds since the last
+completed sample, checked by `rh doctor` against 30 s), and `"stale":true` from
+a daemon whose binary an upgrade replaced. `snapshot` rejects requests with an
+error when no fresh sample has completed within 30 s. `quit` replies, tells
+the drawer to quit and exits.
 
 Machines run different versions, so readers are forgiving: an unknown field
 is ignored, a missing one gets its default, a `level` this build has never
