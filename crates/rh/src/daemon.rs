@@ -465,6 +465,23 @@ fn remote_server(shared: Shared, addr: std::net::SocketAddr) {
     }
 }
 
+/// Runs a thread the daemon is no use without. If it panics, the daemon
+/// exits instead of staying up with a frozen lamp: systemd or the bar starts
+/// a fresh one, and until then the bar says offline.
+fn essential(name: &'static str, f: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        // The panic's own message is already on stderr (the daemon log).
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err() {
+            eprintln!("rh: the {name} thread failed; exiting");
+            std::process::exit(PANICKED);
+        }
+    });
+}
+
+/// The exit status after an essential thread panicked (what Rust uses when
+/// the main thread does).
+const PANICKED: i32 = 101;
+
 fn sampler(shared: Shared) {
     let mut collector = Collector::new();
     let mut mtime = config_mtime();
@@ -476,6 +493,10 @@ fn sampler(shared: Shared) {
     let mut due = Instant::now();
     let mut was_visible = false;
     loop {
+        // Tests make the sampler panic, to see that the daemon goes with it.
+        if cfg!(debug_assertions) && std::env::var_os("ROUNDHOUSE_TEST_PANIC").is_some() {
+            panic!("asked to by ROUNDHOUSE_TEST_PANIC");
+        }
         let (cfg, cfg_error, visible, watch, remotes) = {
             let mut st = lock.lock().unwrap();
             // An upgrade that replaced this binary is noticed here, within a
@@ -579,9 +600,9 @@ pub fn run() -> anyhow::Result<i32> {
     ));
     {
         let s = shared.clone();
-        std::thread::spawn(move || sampler(s));
+        essential("sampler", move || sampler(s));
         let s = shared.clone();
-        std::thread::spawn(move || remote_watcher(s));
+        essential("remote", move || remote_watcher(s));
         let listen = shared.0.lock().unwrap().cfg.remote.listen.clone();
         if let Some(l) = listen {
             match rh_core::remote::listen_addr(&l) {

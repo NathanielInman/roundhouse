@@ -111,7 +111,7 @@ pub fn decode(b: &[u8]) -> Option<(Pod, usize)> {
             let mut at = 8;
             while at < body.len() {
                 let key = u32_at(body, at)?;
-                let (p, n) = decode(&body[at + 8..])?;
+                let (p, n) = decode(body.get(at + 8..)?)?;
                 props.push((key, p));
                 at += 8 + n;
             }
@@ -307,8 +307,14 @@ impl Watcher {
         if !want {
             return None;
         }
-        self.tally.lock().unwrap().graph(Instant::now())
+        locked(&self.tally).graph(Instant::now())
     }
+}
+
+/// The tally, even if a watcher panicked while holding it: PipeWire is one
+/// line in the drawer, and losing it must not take the sampler with it.
+fn locked(t: &Mutex<Tally>) -> std::sync::MutexGuard<'_, Tally> {
+    t.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(unix)]
@@ -319,14 +325,14 @@ fn socket_path() -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(dir).join(name))
 }
 
-/// Connects while wanted, reconnects after a failure, and hangs up when no
-/// longer wanted.
+/// Connects while wanted, reconnects after a failure (a panic counts as
+/// one), and hangs up when no longer wanted.
 #[cfg(unix)]
 fn watch(want: Arc<AtomicBool>, tally: Arc<Mutex<Tally>>) {
     loop {
         if want.load(Ordering::Relaxed) {
-            let _ = session(&want, &tally);
-            *tally.lock().unwrap() = Tally::default();
+            let _ = std::panic::catch_unwind(|| session(&want, &tally));
+            *locked(&tally) = Tally::default();
         }
         std::thread::sleep(Duration::from_secs(2));
     }
@@ -417,8 +423,9 @@ fn session(want: &AtomicBool, tally: &Mutex<Tally>) -> Option<()> {
                 }
                 (PROFILER, 0) => {
                     let now = Instant::now();
-                    let mut t = tally.lock().unwrap();
-                    for c in parse_profile(&payload) {
+                    let cycles = parse_profile(&payload);
+                    let mut t = locked(tally);
+                    for c in cycles {
                         t.add(c, now);
                     }
                 }
@@ -452,6 +459,28 @@ mod tests {
     // One profile event from PipeWire 1.6 on a desktop: a null sink driving
     // the graph at 512 samples and 48 kHz, with a game as its follower.
     const PROFILE: &[u8] = include_bytes!("../../testdata/pipewire-profile.bin");
+
+    /// Any prefix of a real event, and an object whose last property is cut
+    /// off after its key, decode to nothing rather than panic.
+    #[test]
+    fn truncated_pods_do_not_panic() {
+        for n in 0..PROFILE.len() {
+            parse_profile(&PROFILE[..n]);
+        }
+        let mut b = vec![];
+        b.extend(12u32.to_le_bytes());
+        b.extend(15u32.to_le_bytes());
+        b.extend([0u8; 12]);
+        assert_eq!(decode(&b), None);
+        // Sizes that lie about what follows.
+        for at in (0..PROFILE.len() - 4).step_by(4) {
+            let mut p = PROFILE.to_vec();
+            p[at..at + 4].copy_from_slice(&12u32.to_le_bytes());
+            parse_profile(&p);
+            p[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            parse_profile(&p);
+        }
+    }
 
     #[test]
     fn reads_a_real_profile() {

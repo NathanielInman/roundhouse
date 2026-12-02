@@ -232,6 +232,19 @@ fn stopping_removes_the_socket() {
     assert!(!Path::new(&d.sock()).exists());
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn a_panicking_sampler_takes_the_daemon_with_it() {
+    let root = std::env::temp_dir().join(format!("rh-e2e-panic-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("run")).unwrap();
+    let mut child = spawn(rh(&root).env("ROUNDHOUSE_TEST_PANIC", "1").arg("daemon"));
+    let status = exit_within(&mut child, Duration::from_secs(10));
+    let _ = child.kill();
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(status.expect("a frozen daemon").code(), Some(101));
+}
+
 #[test]
 fn quit_tells_the_drawer_and_exits() {
     let mut d = Daemon::start("quit");

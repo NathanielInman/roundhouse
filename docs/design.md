@@ -100,6 +100,11 @@ at once, so the drawer never opens on old data for long.
 | Audio streams | `/proc/asound/cards`, `card*/pcm*/sub*/status` and `hw_params` (running streams, rate, format, owner); `seq/clients` (MIDI devices) | every sample |
 | PipeWire | its native socket (`$XDG_RUNTIME_DIR/pipewire-0`), spoken directly: bind the profiler, read quantum, DSP load and xrun counts | on a helper thread while open or during a recording session |
 
+The sampler and the remote watcher are what the daemon is for, so if either
+panics the daemon exits with status 101 instead of staying up with a frozen
+lamp; systemd or the bar starts a fresh one. A panic in the PipeWire watcher
+counts as a lost connection.
+
 Sparklines keep the last 60 samples, and `machine.times` says when each was
 taken. The drawer draws them against time over the last minute, so the
 five-second samples from while it was closed sit five seconds apart, not one
