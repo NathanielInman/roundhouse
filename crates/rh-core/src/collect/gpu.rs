@@ -39,7 +39,7 @@ impl GpuReader {
         out.extend(self.amd(temps));
         number(&mut out);
         for g in &mut out {
-            let h = self.hist.entry(g.name.clone()).or_default();
+            let h = self.hist.entry(g.key_id().to_string()).or_default();
             push_hist(h, g.usage.unwrap_or(0.0));
             g.history = h.iter().copied().collect();
         }
@@ -69,11 +69,17 @@ impl GpuReader {
                         .ok()
                         .map(|t| t as f32)
                 });
+                let id = d
+                    .pci_info()
+                    .ok()
+                    .map(|p| crate::printable(&p.bus_id))
+                    .unwrap_or_default();
                 Gpu {
+                    id,
                     temp_limit,
                     name: d
                         .name()
-                        .map(|n| short_gpu(&n))
+                        .map(|n| crate::printable(&short_gpu(&n)))
                         .unwrap_or_else(|_| "NVIDIA GPU".into()),
                     vendor: "nvidia".into(),
                     usage: d.utilization_rates().ok().map(|u| u.gpu as f32),
@@ -128,14 +134,19 @@ impl GpuReader {
                 continue;
             };
             let real = std::fs::canonicalize(&dev).unwrap_or(dev.clone());
+            let id = real
+                .file_name()
+                .map(|n| crate::printable(&n.to_string_lossy()))
+                .unwrap_or_default();
             let name = self
                 .names
                 .entry(real.clone())
-                .or_insert_with(|| amd_name(&dev))
+                .or_insert_with(|| crate::printable(&amd_name(&dev)))
                 .clone();
             let reading = temps.pci.iter().find(|(p, _)| *p == real).map(|(_, r)| *r);
             let num = |f: &str| read_trim(dev.join(f)).and_then(|v| v.parse::<u64>().ok());
             out.push(Gpu {
+                id,
                 name,
                 vendor: "amd".into(),
                 usage: Some(busy),

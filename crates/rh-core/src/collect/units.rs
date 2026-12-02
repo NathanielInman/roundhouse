@@ -15,6 +15,36 @@ use std::time::{Duration, Instant};
 const DEADLINE: Duration = Duration::from_secs(2);
 const OPEN_EVERY: Duration = Duration::from_secs(10);
 const CLOSED_EVERY: Duration = Duration::from_secs(60);
+/// Consecutive bus failures before reporting systemd units as unwatched.
+const UNWATCHED_MISSES: u32 = 3;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UnitsReading {
+    pub units: Vec<FailedUnit>,
+    pub system_stale: bool,
+    pub user_stale: bool,
+    pub unwatched: bool,
+}
+
+#[derive(Debug, Default)]
+struct BusState {
+    units: Vec<FailedUnit>,
+    misses: u32,
+}
+
+fn apply_bus(state: &mut BusState, reply: Option<Vec<FailedUnit>>) -> bool {
+    match reply {
+        Some(units) => {
+            state.units = units;
+            state.misses = 0;
+            false
+        }
+        None => {
+            state.misses = state.misses.saturating_add(1);
+            true
+        }
+    }
+}
 
 /// A cursor over a little-endian D-Bus body.
 struct Body<'a> {
@@ -64,7 +94,7 @@ pub fn parse_units(body: &[u8]) -> Option<Vec<(String, String)>> {
         b.u32()?;
         b.str()?;
         b.str()?;
-        out.push((name.to_string(), about.to_string()));
+        out.push((crate::printable(name), crate::printable(about)));
     }
     Some(out)
 }
@@ -220,58 +250,79 @@ fn transient(dirs: &[PathBuf], name: &str) -> bool {
     name.ends_with(".scope") || dirs.iter().any(|d| d.join(name).exists())
 }
 
-fn round() -> Vec<FailedUnit> {
-    let run = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    let mut buses = vec![(
-        false,
-        PathBuf::from("/run/dbus/system_bus_socket"),
-        PathBuf::from("/run/systemd/transient"),
-    )];
-    if let Some(r) = run {
-        buses.push((true, r.join("bus"), r.join("systemd/transient")));
-    }
-    let mut out = vec![];
-    for (user, bus, dir) in buses {
-        let dirs = [dir];
-        for (name, about) in ask(&bus).unwrap_or_default() {
-            if !transient(&dirs, &name) {
-                out.push(FailedUnit { name, about, user });
-            }
-        }
-    }
-    out.sort_by(|a, b| (a.user, &a.name).cmp(&(b.user, &b.name)));
-    out
+fn ask_filtered(user: bool, bus: &std::path::Path, dir: PathBuf) -> Option<Vec<FailedUnit>> {
+    let dirs = [dir];
+    let list = ask(bus)?;
+    Some(
+        list.into_iter()
+            .filter(|(name, _)| !transient(&dirs, name))
+            .map(|(name, about)| FailedUnit { name, about, user })
+            .collect(),
+    )
 }
 
-/// Asks on a helper thread, every 10 s while the drawer is open and every
-/// minute otherwise.
+fn round(system: &mut BusState, user: &mut BusState) -> UnitsReading {
+    let sys_reply = ask_filtered(
+        false,
+        std::path::Path::new("/run/dbus/system_bus_socket"),
+        PathBuf::from("/run/systemd/transient"),
+    );
+    let system_stale = apply_bus(system, sys_reply);
+    let user_stale = match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
+        Some(r) => {
+            let reply = ask_filtered(true, &r.join("bus"), r.join("systemd/transient"));
+            apply_bus(user, reply)
+        }
+        None => {
+            user.units.clear();
+            user.misses = 0;
+            false
+        }
+    };
+    let mut units = system.units.clone();
+    units.extend(user.units.clone());
+    units.sort_by(|a, b| (a.user, &a.name).cmp(&(b.user, &b.name)));
+    UnitsReading {
+        units,
+        system_stale,
+        user_stale,
+        unwatched: system.misses >= UNWATCHED_MISSES || user.misses >= UNWATCHED_MISSES,
+    }
+}
+
+/// Asks on a helper thread, every 10 s while the drawer is open (or a bus is
+/// stale) and every minute otherwise.
 #[derive(Default)]
 pub struct Watcher {
-    known: Arc<Mutex<Vec<FailedUnit>>>,
+    known: Arc<Mutex<UnitsReading>>,
     open: Arc<AtomicBool>,
     started: bool,
 }
 
 impl Watcher {
-    pub fn sample(&mut self, open: bool) -> Vec<FailedUnit> {
+    pub fn sample(&mut self, open: bool) -> UnitsReading {
         self.open.store(open, Ordering::Relaxed);
         if !self.started && cfg!(target_os = "linux") {
             self.started = true;
             let (known, open) = (self.known.clone(), self.open.clone());
-            std::thread::spawn(move || loop {
-                let start = Instant::now();
-                let found = round();
-                *known.lock().unwrap_or_else(|e| e.into_inner()) = found;
+            std::thread::spawn(move || {
+                let (mut sys, mut usr) = (BusState::default(), BusState::default());
                 loop {
-                    let every = if open.load(Ordering::Relaxed) {
-                        OPEN_EVERY
-                    } else {
-                        CLOSED_EVERY
-                    };
-                    if start.elapsed() >= every {
-                        break;
+                    let start = Instant::now();
+                    let found = round(&mut sys, &mut usr);
+                    let stale = found.system_stale || found.user_stale;
+                    *known.lock().unwrap_or_else(|e| e.into_inner()) = found;
+                    loop {
+                        let every = if open.load(Ordering::Relaxed) || stale {
+                            OPEN_EVERY
+                        } else {
+                            CLOSED_EVERY
+                        };
+                        if start.elapsed() >= every {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_secs(1));
                     }
-                    std::thread::sleep(Duration::from_secs(1));
                 }
             });
         }
@@ -321,5 +372,34 @@ mod tests {
         assert!(transient(&dirs, "app-x.scope"));
         assert!(!transient(&dirs, "nginx.service"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_dbus_ask_keeps_previous_units_and_marks_unwatched_after_three_misses() {
+        let mut s = BusState::default();
+        let failed = vec![FailedUnit {
+            name: "nginx.service".into(),
+            about: "web".into(),
+            user: false,
+        }];
+        assert!(!apply_bus(&mut s, Some(failed.clone())));
+        assert_eq!(s.units, failed);
+        assert_eq!(s.misses, 0);
+
+        // One timeout keeps previous failed units and marks stale, not yet unwatched.
+        assert!(apply_bus(&mut s, None));
+        assert_eq!(s.units, failed);
+        assert_eq!(s.misses, 1);
+
+        // Two more misses reach UNWATCHED_MISSES.
+        assert!(apply_bus(&mut s, None));
+        assert!(apply_bus(&mut s, None));
+        assert!(s.misses >= UNWATCHED_MISSES);
+        assert_eq!(s.units, failed);
+
+        // Recovery clears misses and updates the list.
+        assert!(!apply_bus(&mut s, Some(vec![])));
+        assert_eq!(s.misses, 0);
+        assert!(s.units.is_empty());
     }
 }

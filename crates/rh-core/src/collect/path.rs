@@ -227,10 +227,30 @@ struct Known {
     /// A round has finished.
     done: bool,
     route: Option<Route>,
+    route_misses: u32,
     gateway: Option<Reach>,
     internet: Option<Reach>,
     dns: Option<Reach>,
     tailscale: Option<crate::model::Tailscale>,
+}
+
+/// Folds the default route across probes: losing a route counts only after two
+/// misses in a row so a DHCP renewal does not chatter.
+pub fn fold_route(prev: Option<&Route>, misses: &mut u32, cur: Option<Route>) -> Option<Route> {
+    match cur {
+        Some(r) => {
+            *misses = 0;
+            Some(r)
+        }
+        None => {
+            *misses = misses.saturating_add(1);
+            if *misses < 2 {
+                prev.cloned()
+            } else {
+                None
+            }
+        }
+    }
 }
 
 /// Folds one attempt into a probe's state: it fails only after two misses
@@ -317,8 +337,11 @@ fn probe_loop(known: Arc<Mutex<Known>>, deep: Arc<AtomicBool>, plan: Arc<Mutex<P
     loop {
         let start = Instant::now();
         let plan_now = plan.lock().unwrap().clone();
-        let v4 = read("/proc/net/route").and_then(|t| parse_route(&t));
-        let v6 = read("/proc/net/ipv6_route").and_then(|t| parse_route6(&t));
+        let v4_raw = read("/proc/net/route");
+        let v6_raw = read("/proc/net/ipv6_route");
+        let routes_read = v4_raw.is_some() || v6_raw.is_some();
+        let v4 = v4_raw.as_deref().and_then(parse_route);
+        let v6 = v6_raw.as_deref().and_then(parse_route6);
         // A link-local IPv6 router needs its interface to be pinged; it is
         // left unasked.
         let gw = match (&v4, &v6) {
@@ -348,10 +371,15 @@ fn probe_loop(known: Arc<Mutex<Known>>, deep: Arc<AtomicBool>, plan: Arc<Mutex<P
         let tailscale = super::tunnel::tailscale();
         {
             let mut k = known.lock().unwrap();
-            k.done = true;
+            if routes_read {
+                k.done = true;
+                let prev_route = k.route.take();
+                let mut misses = k.route_misses;
+                k.route = fold_route(prev_route.as_ref(), &mut misses, route(v4, v6));
+                k.route_misses = misses;
+                k.gateway = gw.map(|g| fold(k.gateway.as_ref(), &g.to_string(), gw_ms));
+            }
             k.tailscale = tailscale;
-            k.route = route(v4, v6);
-            k.gateway = gw.map(|g| fold(k.gateway.as_ref(), &g.to_string(), gw_ms));
             match outside {
                 Some((inet, dns)) => {
                     k.internet = Some(fold(k.internet.as_ref(), &plan_now.host, inet));
@@ -462,6 +490,27 @@ eno1\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0
         assert!(b.ok && b.misses == 1);
         let c = fold(Some(&b), "192.168.1.1", None);
         assert!(!c.ok && c.ms.is_none());
+        assert_eq!(c.misses, 2);
         assert!(fold(Some(&c), "192.168.1.1", Some(0.5)).ok);
+    }
+
+    #[test]
+    fn route_uses_two_miss_rule() {
+        let r = Route {
+            iface: "eno1".into(),
+            gateway: "192.168.1.1".into(),
+            ipv4: true,
+            ipv6: false,
+        };
+        let mut misses = 0;
+        let kept = fold_route(Some(&r), &mut misses, None);
+        assert_eq!(kept.as_ref(), Some(&r));
+        assert_eq!(misses, 1);
+        let lost = fold_route(kept.as_ref(), &mut misses, None);
+        assert_eq!(lost, None);
+        assert_eq!(misses, 2);
+        let back = fold_route(lost.as_ref(), &mut misses, Some(r.clone()));
+        assert_eq!(back.as_ref(), Some(&r));
+        assert_eq!(misses, 0);
     }
 }

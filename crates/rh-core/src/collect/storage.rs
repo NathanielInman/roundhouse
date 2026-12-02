@@ -107,7 +107,7 @@ fn unescape(s: &str) -> String {
             i += 1;
         }
     }
-    String::from_utf8_lossy(&out).to_string()
+    crate::printable(&String::from_utf8_lossy(&out))
 }
 
 pub fn parse_mountinfo(text: &str) -> Vec<MountEntry> {
@@ -157,18 +157,39 @@ fn under(path: &str, at: &str) -> bool {
 /// kernel does. Something mounted over a path (a share over a local disk, an
 /// automount over a share) hides what was there, and mountinfo lists both.
 fn resolve<'a>(entries: &'a [MountEntry], path: &str) -> Option<&'a MountEntry> {
-    let mut cur = entries
-        .iter()
-        .find(|e| e.mount == "/" && !entries.iter().any(|p| p.id == e.parent && p.id != e.id))?;
+    let has_parent = |e: &MountEntry| entries.iter().any(|p| p.id == e.parent && p.id != e.id);
+    let root = entries.iter().find(|e| e.mount == "/" && !has_parent(e));
+    let (mut cur, mut at_root) = match root {
+        Some(r) => (r, true),
+        // A chroot whose own directory is not a mount point has no `/` entry
+        // in mountinfo: start from the unlisted-parent mount covering `path`.
+        None => {
+            let r = entries
+                .iter()
+                .filter(|e| !has_parent(e) && under(path, &e.mount))
+                .min_by_key(|e| e.mount.len())?;
+            (r, false)
+        }
+    };
     // Each step goes to a mount that sits on the last one, so this ends;
     // the bound is for a mountinfo that does not make sense.
     for _ in 0..entries.len() {
         let next = entries
             .iter()
-            .filter(|e| e.parent == cur.id && e.id != cur.id && under(path, &e.mount))
+            .filter(|e| {
+                e.parent == cur.id
+                    && e.id != cur.id
+                    && under(path, &e.mount)
+                    // A process's own `/` is fixed once above `rootfs`; mounts
+                    // stacked on `/` afterwards do not cross it.
+                    && !(at_root && e.mount == "/" && cur.fstype != "rootfs")
+            })
             .min_by_key(|e| e.mount.len());
         match next {
-            Some(n) => cur = n,
+            Some(n) => {
+                at_root = at_root && n.mount == "/";
+                cur = n;
+            }
             None => break,
         }
     }
@@ -286,14 +307,19 @@ struct Size {
 
 #[derive(Default)]
 pub struct Storage {
-    probes: HashMap<String, Probe>,
-    last: HashMap<String, Sizes>,
+    probes: HashMap<(u32, String), Probe>,
+    last: HashMap<(u32, String), Sizes>,
     /// How long each filesystem's last answered query took.
-    took: HashMap<String, f32>,
+    took: HashMap<(u32, String), f32>,
     hosts: HashMap<String, HostCheck>,
-    models: HashMap<String, Option<String>>,
-    /// Sources seen writable since the start.
-    writable: HashSet<String>,
+    models: HashMap<(String, String), Option<String>>,
+}
+
+/// A filesystem's mount is writable while its superblock became read-only
+/// (or ext4 entered emergency read-only mode): what an error does.
+fn is_turned_readonly(e: &MountEntry) -> bool {
+    let mount_rw = e.opts.split(',').any(|o| o == "rw");
+    e.emergency || (mount_rw && e.super_ro)
 }
 
 impl Storage {
@@ -301,24 +327,29 @@ impl Storage {
     /// deadline, so three slow shares cost 300 ms, not 900. Local ones too: a
     /// failing disk or a FUSE process can hang a query like a share does.
     /// Returns each mount's freshest size and whether it stopped answering.
-    fn sizes(&mut self, mounts: &[String]) -> HashMap<String, Size> {
+    fn sizes(&mut self, targets: &[(u32, String)]) -> HashMap<(u32, String), Size> {
+        let live: HashSet<&(u32, String)> = targets.iter().collect();
+        self.probes.retain(|k, _| live.contains(k));
+        self.last.retain(|k, _| live.contains(k));
+        self.took.retain(|k, _| live.contains(k));
+
         let start = Instant::now();
-        for m in mounts {
-            if !self.probes.contains_key(m) {
+        for key in targets {
+            if !self.probes.contains_key(key) {
                 let (tx, rx) = mpsc::channel();
-                let path = m.clone();
+                let path = key.1.clone();
                 std::thread::spawn(move || {
                     let t = Instant::now();
                     let sizes = statvfs(&path);
                     let _ = tx.send((sizes, t.elapsed().as_secs_f32() * 1000.0));
                 });
-                self.probes.insert(m.clone(), Probe { rx, since: start });
+                self.probes.insert(key.clone(), Probe { rx, since: start });
             }
         }
         let deadline = start + NET_DEADLINE;
         let mut out = HashMap::new();
-        for m in mounts {
-            let Some(p) = self.probes.get(m) else {
+        for key in targets {
+            let Some(p) = self.probes.get(key) else {
                 continue;
             };
             // One that is already known not to answer is not waited for.
@@ -330,11 +361,11 @@ impl Storage {
             let (mut stale, mut error, mut private) = (false, None, false);
             match p.rx.recv_timeout(left) {
                 Ok((v, ms)) => {
-                    self.probes.remove(m);
+                    self.probes.remove(key);
                     match v {
                         Ok(v) => {
-                            self.last.insert(m.clone(), v);
-                            self.took.insert(m.clone(), ms);
+                            self.last.insert(key.clone(), v);
+                            self.took.insert(key.clone(), ms);
                         }
                         Err(e) => {
                             stale = true;
@@ -350,18 +381,18 @@ impl Storage {
                 }
                 Err(RecvTimeoutError::Timeout) => stale = p.since.elapsed() > STALE_AFTER,
                 Err(RecvTimeoutError::Disconnected) => {
-                    self.probes.remove(m);
+                    self.probes.remove(key);
                     stale = true;
                 }
             };
             out.insert(
-                m.clone(),
+                key.clone(),
                 Size {
-                    sizes: self.last.get(m).copied(),
+                    sizes: self.last.get(key).copied(),
                     stale,
                     error,
                     private,
-                    ms: self.took.get(m).copied(),
+                    ms: self.took.get(key).copied(),
                 },
             );
         }
@@ -413,8 +444,8 @@ impl Storage {
             .filter(|e| resolve(&entries, &e.mount).is_some_and(|r| r.id == e.id))
             .collect();
 
-        // source -> (fstype, mounts, readonly)
-        let mut by_source: BTreeMap<String, (String, Vec<String>, bool)> = BTreeMap::new();
+        // source -> (fstype, (mount, id), readonly)
+        let mut by_source: BTreeMap<String, (String, Vec<(String, u32)>, bool)> = BTreeMap::new();
         // Mount points that show a filesystem's own root rather than a bind
         // of one of its directories.
         let top: Vec<&str> = entries
@@ -424,15 +455,10 @@ impl Storage {
             .collect();
         let mut on_demand = vec![];
         // Filesystems the kernel stopped writing to: in emergency mode, or
-        // read-only as a whole after having been writable.
+        // superblock read-only beneath a writable mount.
         let mut turned: HashSet<String> = HashSet::new();
         for e in &entries {
-            if !LOCAL.contains(&e.fstype.as_str()) {
-                continue;
-            }
-            if !e.super_ro && !e.emergency {
-                self.writable.insert(e.source.clone());
-            } else if e.emergency || self.writable.contains(&e.source) {
+            if LOCAL.contains(&e.fstype.as_str()) && is_turned_readonly(e) {
                 turned.insert(e.source.clone());
             }
         }
@@ -457,37 +483,44 @@ impl Storage {
             let slot = by_source
                 .entry(e.source.clone())
                 .or_insert_with(|| (e.fstype.clone(), vec![], true));
-            if !slot.1.contains(&e.mount) {
-                slot.1.push(e.mount.clone());
+            if !slot.1.iter().any(|(m, _)| m == &e.mount) {
+                slot.1.push((e.mount.clone(), e.id));
             }
             slot.2 &= ro;
         }
 
         let mut found = vec![];
         for (source, (fstype, mut mounts, readonly)) in by_source {
-            mounts.retain(|m| !hide.contains(m));
+            mounts.retain(|(m, _)| !hide.contains(m));
             if mounts.is_empty() {
                 continue;
             }
             // The main mount: "/", else one showing the filesystem's root
             // (`/scratch`, not its `/tmp` bind), else the shortest path.
-            mounts.sort_by_key(|m| (m != "/", !top.contains(&m.as_str()), m.len(), m.clone()));
+            mounts.sort_by_key(|(m, _)| (m != "/", !top.contains(&m.as_str()), m.len(), m.clone()));
+            let probe_key = (mounts[0].1, mounts[0].0.clone());
+            let mount_names: Vec<String> = mounts.into_iter().map(|(m, _)| m).collect();
             let server = servers.get(&source).cloned();
-            found.push((source, fstype, mounts, readonly, server));
+            found.push((source, fstype, mount_names, probe_key, readonly, server));
         }
-        let asked: Vec<String> = found.iter().map(|f| f.2[0].clone()).collect();
+        let asked: Vec<(u32, String)> = found.iter().map(|f| f.3.clone()).collect();
         let mut answers = self.sizes(&asked);
 
+        let mut live_models: HashSet<(String, String)> = HashSet::new();
+        let mut stale_servers: HashSet<String> = HashSet::new();
         let mut disks: BTreeMap<String, Disk> = BTreeMap::new();
-        for (source, fstype, mounts, readonly, server) in found {
+        for (source, fstype, mounts, probe_key, readonly, server) in found {
             let network = NETWORK.contains(&fstype.as_str());
-            let Some(answer) = answers.remove(&mounts[0]) else {
+            let Some(answer) = answers.remove(&probe_key) else {
                 continue;
             };
             let stale = answer.stale;
             // A share that stopped answering: is its server there at all?
             let host_up = match (&server, stale) {
-                (Some(s), true) => self.host_up(s),
+                (Some(s), true) => {
+                    stale_servers.insert(s.clone());
+                    self.host_up(s)
+                }
                 _ => None,
             };
             // One that has never given its size is still listed when it is
@@ -515,8 +548,12 @@ impl Storage {
                 }
             };
             let model = if kind == DiskKind::Local {
+                let dev_mm = read_trim(Path::new("/sys/class/block").join(&key).join("dev"))
+                    .unwrap_or_default();
+                let mkey = (key.clone(), dev_mm);
+                live_models.insert(mkey.clone());
                 self.models
-                    .entry(key.clone())
+                    .entry(mkey)
                     .or_insert_with(|| model_of(&key))
                     .clone()
             } else {
@@ -549,6 +586,8 @@ impl Storage {
                 server_up: host_up,
             });
         }
+        self.models.retain(|k, _| live_models.contains(k));
+        self.hosts.retain(|k, _| stale_servers.contains(k));
 
         let mut out: Vec<Disk> = disks.into_values().collect();
         for d in &mut out {
@@ -670,10 +709,50 @@ mod tests {
         let e = parse_mountinfo(
             "64 42 8:1 / /data rw,noatime - ext4 /dev/sda1 ro,errors=remount-ro\n\
              65 42 8:2 / /srv rw - ext4 /dev/sdb1 rw,emergency_ro\n\
-             66 42 8:3 / /home rw - ext4 /dev/sdc1 rw,errors=remount-ro\n",
+             66 42 8:3 / /home rw - ext4 /dev/sdc1 rw,errors=remount-ro\n\
+             67 42 8:4 / /boot ro,relatime - ext4 /dev/sdd1 ro\n\
+             68 42 8:5 / /bind ro,relatime - ext4 /dev/sde1 rw\n",
         );
-        let flags: Vec<_> = e.iter().map(|m| (m.super_ro, m.emergency)).collect();
-        assert_eq!(flags, [(true, false), (false, true), (false, false)]);
+        let flags: Vec<_> = e
+            .iter()
+            .map(|m| (m.super_ro, m.emergency, is_turned_readonly(m)))
+            .collect();
+        assert_eq!(
+            flags,
+            [
+                (true, false, true),
+                (false, true, true),
+                (false, false, false),
+                (true, false, false),
+                (false, false, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn resolves_chroot_and_stacked_root_mounts() {
+        // Chroot with no `/` entry in mountinfo.
+        let chroot = parse_mountinfo(
+            "100 22 259:1 /chroot/usr /usr rw - btrfs /dev/nvme0n1p2 rw\n\
+             101 22 259:2 / /data rw - btrfs /dev/nvme1n1p1 rw\n\
+             102 101 259:3 / /data/sub rw - ext4 /dev/sda1 rw\n\
+             103 22 259:4 / /tmp rw - ext4 /dev/sdb1 rw\n",
+        );
+        assert_eq!(resolve(&chroot, "/usr").unwrap().id, 100);
+        assert_eq!(resolve(&chroot, "/data").unwrap().id, 101);
+        assert_eq!(resolve(&chroot, "/data/sub").unwrap().id, 102);
+        assert_eq!(resolve(&chroot, "/tmp").unwrap().id, 103);
+
+        // Real root over rootfs, plus another mount stacked on `/` later:
+        // the stacked `/` is skipped and children of real `/` stay visible.
+        let stacked_root = parse_mountinfo(
+            "1 1 0:1 / / rw - rootfs rootfs rw\n\
+             22 1 259:1 / / rw - ext4 /dev/nvme0n1p2 rw\n\
+             45 22 259:2 / /home rw - ext4 /dev/nvme0n1p3 rw\n\
+             99 22 259:3 / / rw - ext4 /dev/sdb1 rw\n",
+        );
+        assert_eq!(resolve(&stacked_root, "/").unwrap().id, 22);
+        assert_eq!(resolve(&stacked_root, "/home").unwrap().id, 45);
     }
 
     #[test]
@@ -683,11 +762,28 @@ mod tests {
         let Some(since) = Instant::now().checked_sub(Duration::from_secs(60)) else {
             return;
         };
-        s.probes.insert("/mnt/dead".into(), Probe { rx, since });
+        let key = (10, "/mnt/dead".to_string());
+        s.probes.insert(key.clone(), Probe { rx, since });
         let start = Instant::now();
-        let out = s.sizes(&["/mnt/dead".to_string()]);
-        assert!(out["/mnt/dead"].stale && out["/mnt/dead"].sizes.is_none());
+        let out = s.sizes(std::slice::from_ref(&key));
+        assert!(out[&key].stale && out[&key].sizes.is_none());
         assert!(start.elapsed() < NET_DEADLINE);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hung_probe_is_dropped_when_mount_id_changes() {
+        let mut s = Storage::default();
+        let (_tx, rx) = mpsc::channel();
+        let Some(since) = Instant::now().checked_sub(Duration::from_secs(60)) else {
+            return;
+        };
+        let old = (10, "/tmp".to_string());
+        s.probes.insert(old.clone(), Probe { rx, since });
+        let fresh = (11, "/tmp".to_string());
+        let out = s.sizes(std::slice::from_ref(&fresh));
+        assert!(!out[&fresh].stale && out[&fresh].sizes.is_some());
+        assert!(!s.probes.contains_key(&old));
     }
 
     #[cfg(unix)]
@@ -700,9 +796,10 @@ mod tests {
             avail: 90,
             ..Default::default()
         };
-        s.last.insert("/dev/null/x".into(), was);
-        let out = s.sizes(&["/dev/null/x".to_string()]);
-        let a = &out["/dev/null/x"];
+        let key = (55, "/dev/null/x".to_string());
+        s.last.insert(key.clone(), was);
+        let out = s.sizes(std::slice::from_ref(&key));
+        let a = &out[&key];
         assert!(a.stale && a.error.is_some() && !a.private);
         assert_eq!(a.sizes, Some(was));
     }

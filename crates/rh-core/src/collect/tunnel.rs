@@ -4,7 +4,7 @@
 //! addresses from `getifaddrs`, and Tailscale's own view from its local API
 //! socket when Tailscale runs.
 
-use super::read_trim;
+use super::{read, read_trim};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::Path;
@@ -20,7 +20,7 @@ pub fn find(root: &Path) -> Vec<(String, String, bool)> {
         .filter_map(|e| {
             let dir = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
-            let uevent = read_trim(dir.join("uevent")).unwrap_or_default();
+            let uevent = read(dir.join("uevent")).unwrap_or_default();
             let devtype = uevent
                 .lines()
                 .find_map(|l| l.strip_prefix("DEVTYPE="))

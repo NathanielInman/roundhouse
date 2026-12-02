@@ -76,6 +76,7 @@ impl Rules<'_> {
         self.out.push(Raw {
             reason: Reason {
                 level,
+                rank: 0,
                 text,
                 tab: tab.into(),
                 key,
@@ -762,6 +763,7 @@ pub(crate) mod tests {
             key: "array:md0".into(),
             level: Level::Act,
             text: "md0 is degraded: 1 disk missing".into(),
+            ..Default::default()
         });
         h.units.push(crate::model::FailedUnit {
             name: "nginx.service".into(),
@@ -1127,6 +1129,7 @@ pub(crate) mod tests {
                     text: "/mnt/tank is 96% full".into(),
                     tab: "storage".into(),
                     key: "fs:/mnt/tank".into(),
+                    ..Default::default()
                 },
                 Reason {
                     level: Level::HeadsUp,

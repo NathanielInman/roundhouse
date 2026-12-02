@@ -14,7 +14,7 @@ pub fn parse_cards(text: &str) -> Vec<(u32, String)> {
             let num = num.parse().ok()?;
             let name = rest.split_once("]: ")?.1;
             let name = name.split_once(" - ").map_or(name, |(_, n)| n);
-            Some((num, name.trim().to_string()))
+            Some((num, crate::printable(name.trim())))
         })
         .collect()
 }
@@ -56,7 +56,7 @@ pub fn parse_midi(text: &str) -> Vec<String> {
             let name = rest.trim().strip_prefix('"')?;
             let (name, kind) = name.split_once('"')?;
             (kind.contains("Kernel") && name != "System" && name != "Midi Through")
-                .then(|| name.to_string())
+                .then(|| crate::printable(name))
         })
         .collect()
 }

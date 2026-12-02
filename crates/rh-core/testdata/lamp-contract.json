@@ -3,6 +3,7 @@
   "reasons": [
     {
       "level": "act",
+      "rank": 0,
       "text": "/data is 96% full",
       "tab": "storage",
       "key": "fs:/data"
@@ -11,6 +12,7 @@
   "acked": [
     {
       "level": "act",
+      "rank": 0,
       "text": "/data is 96% full",
       "tab": "storage",
       "key": "fs:/data"

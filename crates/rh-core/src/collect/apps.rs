@@ -43,7 +43,7 @@ fn unescape(s: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    crate::printable(&out)
 }
 
 /// An app's name as the lists show it: title case, except a Switchyard job,

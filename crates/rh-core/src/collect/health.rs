@@ -24,20 +24,23 @@ pub fn parse_oom(vmstat: &str) -> Option<u64> {
 pub struct Oom {
     last: Option<u64>,
     recent: VecDeque<(Instant, u64)>,
+    total: u64,
 }
 
 impl Oom {
-    pub fn sample(&mut self) -> u64 {
+    /// Returns `(kills_in_last_10m, cumulative_since_start)`.
+    pub fn sample(&mut self) -> (u64, u64) {
         match read("/proc/vmstat").and_then(|t| parse_oom(&t)) {
             Some(n) => self.add(n, Instant::now()),
-            None => 0,
+            None => (0, self.total),
         }
     }
 
-    fn add(&mut self, n: u64, now: Instant) -> u64 {
+    fn add(&mut self, n: u64, now: Instant) -> (u64, u64) {
         if let Some(d) = self.last.replace(n).and_then(|p| n.checked_sub(p)) {
             if d > 0 {
                 self.recent.push_back((now, d));
+                self.total = self.total.saturating_add(d);
             }
         }
         while self
@@ -47,7 +50,7 @@ impl Oom {
         {
             self.recent.pop_front();
         }
-        self.recent.iter().map(|(_, n)| n).sum()
+        (self.recent.iter().map(|(_, n)| n).sum(), self.total)
     }
 }
 
@@ -69,14 +72,41 @@ pub fn parse_btrfs_errors(text: &str) -> u64 {
         .sum()
 }
 
+fn zfs_rank(state: &str) -> u64 {
+    match state {
+        "DEGRADED" => 1,
+        "FAULTED" => 2,
+        "OFFLINE" | "REMOVED" => 3,
+        "UNAVAIL" => 4,
+        "SUSPENDED" => 5,
+        _ => 2,
+    }
+}
+
 /// Every md array, btrfs filesystem and ZFS pool that is not well.
 pub fn arrays(sys: &Path, proc_: &Path) -> Vec<ArrayHealth> {
     let mut out = vec![];
-    let mut bad = |key: String, level: Level, text: String| {
-        out.push(ArrayHealth { key, level, text });
+    let mut bad = |key: String, level: Level, rank: u64, text: String| {
+        out.push(ArrayHealth {
+            key,
+            level,
+            rank,
+            text,
+        });
     };
     for md in names(&sys.join("block")) {
         let dir = sys.join("block").join(&md).join("md");
+        if let Some(state) = read_trim(dir.join("array_state")) {
+            if matches!(state.as_str(), "broken" | "inactive") {
+                bad(
+                    format!("array:{md}"),
+                    Level::Act,
+                    u64::MAX,
+                    format!("{md} is {state}"),
+                );
+                continue;
+            }
+        }
         let gone: u64 = read_trim(dir.join("degraded"))
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
@@ -85,6 +115,7 @@ pub fn arrays(sys: &Path, proc_: &Path) -> Vec<ArrayHealth> {
             bad(
                 format!("array:{md}"),
                 Level::Act,
+                gone,
                 format!("{md} is degraded: {gone} {disks} missing"),
             );
         }
@@ -98,7 +129,7 @@ pub fn arrays(sys: &Path, proc_: &Path) -> Vec<ArrayHealth> {
         let name = read_trim(fs.join("label"))
             .or_else(|| names(&fs.join("devices")).first().cloned())
             .unwrap_or_else(|| id.clone());
-        let (mut missing, mut errors) = (0, 0);
+        let (mut missing, mut errors) = (0u64, 0u64);
         for dev in names(&fs.join("devinfo")) {
             let dev = fs.join("devinfo").join(dev);
             if read_trim(dev.join("missing")).as_deref() == Some("1") {
@@ -107,15 +138,22 @@ pub fn arrays(sys: &Path, proc_: &Path) -> Vec<ArrayHealth> {
             errors += read(dev.join("error_stats")).map_or(0, |t| parse_btrfs_errors(&t));
         }
         if missing > 0 {
+            let what = if missing == 1 {
+                "a device".to_string()
+            } else {
+                format!("{missing} devices")
+            };
             bad(
                 format!("array:{id}"),
                 Level::Act,
-                format!("btrfs {name} is missing a device"),
+                missing,
+                format!("btrfs {name} is missing {what}"),
             );
         } else if errors > 0 {
             bad(
                 format!("array:{id}"),
                 Level::HeadsUp,
+                errors,
                 format!(
                     "btrfs {name} has logged {errors} device errors (`btrfs device stats` names them, -z clears them)"
                 ),
@@ -129,6 +167,7 @@ pub fn arrays(sys: &Path, proc_: &Path) -> Vec<ArrayHealth> {
                 bad(
                     format!("array:{pool}"),
                     Level::Act,
+                    zfs_rank(&state),
                     format!("ZFS pool {pool} is {state}"),
                 );
             }
@@ -151,10 +190,11 @@ mod tests {
         let mut o = Oom::default();
         let t = Instant::now();
         // Kills from before the daemon started are not.
-        assert_eq!(o.add(3, t), 0);
-        assert_eq!(o.add(5, t + Duration::from_secs(5)), 2);
-        assert_eq!(o.add(5, t + Duration::from_secs(500)), 2);
-        assert_eq!(o.add(5, t + Duration::from_secs(700)), 0);
+        assert_eq!(o.add(3, t), (0, 0));
+        assert_eq!(o.add(5, t + Duration::from_secs(5)), (2, 2));
+        assert_eq!(o.add(5, t + Duration::from_secs(500)), (2, 2));
+        assert_eq!(o.add(7, t + Duration::from_secs(510)), (4, 4));
+        assert_eq!(o.add(7, t + Duration::from_secs(700)), (2, 4));
     }
 
     #[test]
@@ -194,6 +234,16 @@ mod tests {
         assert_eq!(s[2].text, "ZFS pool tank is DEGRADED");
         put(&format!("{dev}/missing"), "1\n");
         assert_eq!(sick()[1].text, "btrfs data is missing a device");
+
+        put("sys/block/md1/md/array_state", "broken\n");
+        put("sys/block/md2/md/array_state", "inactive\n");
+        put("proc/spl/kstat/zfs/tank/state", "SUSPENDED\n");
+        let s = sick();
+        assert!(s.iter().any(|a| a.key == "array:md1" && a.text == "md1 is broken" && a.level == Level::Act));
+        assert!(s.iter().any(|a| a.key == "array:md2" && a.text == "md2 is inactive" && a.level == Level::Act));
+        let z = s.iter().find(|a| a.key == "array:tank").unwrap();
+        assert!(z.rank > zfs_rank("DEGRADED"));
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

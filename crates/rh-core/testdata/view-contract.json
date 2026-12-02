@@ -11,6 +11,7 @@
     "reasons": [
       {
         "level": "act",
+        "rank": 0,
         "text": "/mnt/tank is 96% full",
         "tab": "storage",
         "key": "fs:/mnt/tank"

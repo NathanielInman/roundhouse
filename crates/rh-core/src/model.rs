@@ -74,10 +74,18 @@ pub struct Machine {
 pub struct Health {
     /// Processes the kernel killed for memory in the last ten minutes.
     pub oom_kills: u64,
+    /// Cumulative OOM kills seen since the daemon started.
+    pub oom_total: u64,
     /// Arrays and pools that are not well.
     pub arrays: Vec<ArrayHealth>,
     /// Failed systemd units (not one-offs from `systemd-run`).
     pub units: Vec<FailedUnit>,
+    /// Systemd unit watcher failed repeatedly and stopped watching.
+    pub units_unwatched: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub units_system_stale: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub units_user_stale: bool,
 }
 
 /// An md array, btrfs filesystem or ZFS pool that is not well.
@@ -87,6 +95,8 @@ pub struct ArrayHealth {
     /// The lamp's key for it: `array:md0`.
     pub key: String,
     pub level: Level,
+    /// Severity rank within `level` (e.g. missing disks, pool state).
+    pub rank: u64,
     pub text: String,
 }
 
@@ -454,6 +464,9 @@ pub struct Pressure {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Gpu {
+    /// Stable device identifier (PCI bus ID when known).
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub vendor: String,
     pub usage: Option<f32>,
@@ -471,6 +484,17 @@ pub struct Gpu {
     #[serde(default)]
     pub fan: Option<f32>,
     pub history: Vec<f32>,
+}
+
+impl Gpu {
+    /// Stable key suffix for lamp rules, distinguishing twin cards by PCI ID.
+    pub fn key_id(&self) -> &str {
+        if self.id.is_empty() {
+            &self.name
+        } else {
+            &self.id
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -642,6 +666,8 @@ impl TempLimit {
 #[serde(default)]
 pub struct Reason {
     pub level: Level,
+    /// Severity rank within `level` so an ack ends if the same reason gets worse.
+    pub rank: u64,
     pub text: String,
     /// The drawer tab that explains it.
     pub tab: String,
@@ -694,6 +720,18 @@ pub struct RemoteHost {
     pub sleeps: bool,
     /// It has answered at least once since the daemon started.
     pub ever: bool,
+    /// The host rejected our token.
+    #[serde(default)]
+    pub auth_failed: bool,
+    /// The host has never answered past the startup grace period.
+    #[serde(default)]
+    pub overdue: bool,
+    /// The host reports that none of its own sensors can be read.
+    #[serde(default)]
+    pub blind: bool,
+    /// The host's lamp timestamp is stale or frozen.
+    #[serde(default)]
+    pub stale: bool,
     /// Its own host name.
     pub hostname: String,
     pub level: Level,

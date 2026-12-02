@@ -56,7 +56,7 @@ pub(crate) fn read(path: impl AsRef<std::path::Path>) -> Option<String> {
 
 pub(crate) fn read_trim(path: impl AsRef<std::path::Path>) -> Option<String> {
     read(path)
-        .map(|s| s.trim().to_string())
+        .map(|s| crate::printable(s.trim()))
         .filter(|s| !s.is_empty())
 }
 
@@ -281,6 +281,13 @@ impl Collector {
         let mut audio = audio::scan();
         audio.graph = self.pipewire.sample(open || self.watch_audio);
 
+        let (oom_kills, oom_total) = self.oom.sample();
+        let units = if cfg.lamp.units {
+            self.units.sample(open)
+        } else {
+            units::UnitsReading::default()
+        };
+
         let now = crate::now();
         if self.times.len() == HISTORY {
             self.times.pop_front();
@@ -295,13 +302,13 @@ impl Collector {
                 gpus,
                 network,
                 health: crate::model::Health {
-                    oom_kills: self.oom.sample(),
+                    oom_kills,
+                    oom_total,
                     arrays: self.arrays.clone(),
-                    units: if cfg.lamp.units {
-                        self.units.sample(open)
-                    } else {
-                        vec![]
-                    },
+                    units: units.units,
+                    units_unwatched: units.unwatched,
+                    units_system_stale: units.system_stale,
+                    units_user_stale: units.user_stale,
                 },
                 times: self.times.iter().copied().collect(),
                 fans: temps

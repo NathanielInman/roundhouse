@@ -129,6 +129,7 @@ mod tests {
                 text: format!("{k} text"),
                 tab: "storage".into(),
                 key: (*k).into(),
+                ..Default::default()
             })
             .collect();
         Lamp {

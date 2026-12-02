@@ -140,7 +140,7 @@ pub fn scan(owners: &HashMap<u64, u32>) -> Vec<Port> {
         let process = pid.and_then(|p| super::read_trim(format!("/proc/{p}/comm")));
         let cwd = pid
             .and_then(|p| std::fs::read_link(format!("/proc/{p}/cwd")).ok())
-            .map(|c| c.to_string_lossy().into_owned())
+            .map(|c| crate::printable(&c.to_string_lossy()))
             // The root and the home directory say nothing about which
             // project started it.
             .filter(|c| c != "/" && *c != home);

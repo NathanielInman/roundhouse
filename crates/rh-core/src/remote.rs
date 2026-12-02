@@ -272,6 +272,7 @@ pub fn fold(prev: Option<&RemoteHost>, host: &RemoteHostConfig, view: Option<Vie
                 level: lamp.level,
                 reasons: lamp.reasons,
                 session: v.session.is_some(),
+                ..Default::default()
             }
         }
         None => {
@@ -314,6 +315,7 @@ mod tests {
             text: "/mnt/tank is 96% full".into(),
             tab: "storage".into(),
             key: "fs:/mnt/tank".into(),
+            ..Default::default()
         });
         v
     }

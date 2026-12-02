@@ -152,6 +152,7 @@ mod tests {
                 text: text.into(),
                 tab: "machine".into(),
                 key: "cpu.temp".into(),
+                ..Default::default()
             });
         }
         s

@@ -178,6 +178,7 @@ mod tests {
             text: "/ is 96% full & <rising>".into(),
             tab: "storage".into(),
             key: "fs:/".into(),
+            ..Default::default()
         });
         let cfg = Config::default();
         let l = line(&s, &cfg);

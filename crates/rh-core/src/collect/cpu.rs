@@ -194,7 +194,7 @@ pub fn parse_pid_stat(text: &str) -> Option<PidStat> {
     // its own, so the fields start after the last ')'.
     let open = text.find('(')?;
     let close = text.rfind(')')?;
-    let comm = text.get(open + 1..close)?.to_string();
+    let comm = crate::printable(text.get(open + 1..close)?);
     let f: Vec<&str> = text.get(close + 1..)?.split_whitespace().collect();
     // Field 3 (state) is f[0]: utime is field 14, stime 15, nice 19.
     let utime: u64 = f.get(11)?.parse().ok()?;
