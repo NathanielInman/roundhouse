@@ -43,7 +43,13 @@ pub(crate) fn push_hist(h: &mut VecDeque<f32>, v: f32) {
 }
 
 pub(crate) fn read(path: impl AsRef<std::path::Path>) -> Option<String> {
-    std::fs::read_to_string(path).ok()
+    // Lossy: one mount point or process name that is not UTF-8 (the kernel
+    // cuts names at 15 bytes, mid-character) must not hide the rest.
+    let bytes = std::fs::read(path).ok()?;
+    Some(match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    })
 }
 
 pub(crate) fn read_trim(path: impl AsRef<std::path::Path>) -> Option<String> {
@@ -281,5 +287,20 @@ impl Collector {
             now,
             ..Default::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_that_is_not_utf8_hides_only_itself() {
+        let p = std::env::temp_dir().join(format!("rh-lossy-{}", std::process::id()));
+        std::fs::write(&p, b"one\n\xff\nthree\n").unwrap();
+        let text = read(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(text.lines().count(), 3);
+        assert!(text.starts_with("one\n") && text.ends_with("three\n"));
     }
 }

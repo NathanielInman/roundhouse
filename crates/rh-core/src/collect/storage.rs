@@ -314,7 +314,12 @@ impl Storage {
                         }
                         Err(e) => {
                             stale = true;
-                            private = e.kind() == std::io::ErrorKind::PermissionDenied;
+                            // NotFound: a name that is not UTF-8, or a
+                            // mount point that was deleted under it.
+                            private = matches!(
+                                e.kind(),
+                                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                            );
                             error = Some(error_text(&e));
                         }
                     }
@@ -636,9 +641,9 @@ mod tests {
     #[test]
     fn an_error_is_not_a_healthy_answer() {
         let mut s = Storage::default();
-        s.last.insert("/no/such/mount".into(), (100, 10, 90));
-        let out = s.sizes(&["/no/such/mount".to_string()]);
-        let a = &out["/no/such/mount"];
+        s.last.insert("/dev/null/x".into(), (100, 10, 90));
+        let out = s.sizes(&["/dev/null/x".to_string()]);
+        let a = &out["/dev/null/x"];
         assert!(a.stale && a.error.is_some() && !a.private);
         assert_eq!(a.sizes, Some((100, 10, 90)));
     }
