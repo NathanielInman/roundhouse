@@ -395,15 +395,18 @@ daemon start.
 
 Each `[[remote.hosts]]` entry (`name`, `addr`, `token`) is asked on its own
 thread every 5 s while the drawer is open or a host is not answering,
-and every 15 s otherwise. A host's
-first reason lights this lamp at its level, under its name ("rime:
-/mnt/tank is 96% full"), and a host that answered before and stopped is a
-heads-up. The Network tab lists the hosts.
+and every 15 s otherwise. Each of a host's
+reasons lights this lamp at its level, under its name ("rime: /mnt/tank is
+96% full") and its key (`remote:rime:fs:/mnt/tank`). A host that answered
+before and missed two asks in a row is a heads-up, so an upgrade over there
+is not; one with `sleeps = true` is off or asleep and lights nothing. The
+Network tab lists the hosts.
 
-Other machines' daemons and scripts reading `rh status --json` rely on the
-`lamp` shape (`level`, and `reasons` with `level`, `text`, `tab` and `key`),
-so it changes only by adding fields. `crates/rh-core/testdata/lamp-contract.json`
-pins it.
+Scripts reading `rh status --json` rely on the `lamp` shape (`level`, and
+`reasons` with `level`, `text`, `tab` and `key`), and other machines' daemons
+on the view, so both change only by adding fields.
+`crates/rh-core/testdata/lamp-contract.json` and `view-contract.json` pin
+them, the words of `level` included.
 
 ## History
 
@@ -470,7 +473,17 @@ change. A `ping` reply carries when the daemon `started` (so `rh history` does n
 call a stretch nobody watched calm) and `"stale":true` from a daemon whose binary an
 upgrade replaced. `quit` replies, tells the drawer to quit and exits.
 
-A `board` subscription receives `{"event":"snapshot","snapshot":{...}}` on
+Machines run different versions, so readers are forgiving: an unknown field
+is ignored, a missing one gets its default, a `level` this build has never
+heard of reads as `heads-up`, and an event it does not know is skipped. What
+that cannot cover raises `rh_core::protocol::PROTO`, which a `ping` reply,
+every snapshot event and the view carry as `proto`. A drawer that meets a
+higher one than its own exits and says so in `board.log`; the daemon starts
+the installed drawer on the next click. While the daemon is away an open
+drawer says so and keeps its last numbers marked as old, and when one is back
+it reports again that it is visible.
+
+A `board` subscription receives `{"event":"snapshot","proto":1,"snapshot":{...}}` on
 every sample, plus `{"event":"show",...}`, `{"event":"toggle",...}` and
 `{"event":"hide"}`, and `{"event":"quit"}` when the daemon is going away
 for good. A `bar` subscription receives waybar JSON lines, already

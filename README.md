@@ -207,6 +207,7 @@ probe_name = "example.com"
 # name = "rime"
 # addr = "100.64.0.5"
 # token = "their-token"
+# sleeps = true               # often off: not answering lights nothing
 
 [session]
 auto = false          # a recording app starts a recording session

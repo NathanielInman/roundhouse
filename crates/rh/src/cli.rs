@@ -739,9 +739,11 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     for h in &s.remotes {
         let state = if h.online {
             match h.reasons.first() {
-                Some((_, t)) => format!("{}: {t}", h.level.as_str()),
+                Some(r) => format!("{}: {}", h.level.as_str(), r.text),
                 None => "calm".into(),
             }
+        } else if h.ever && h.sleeps {
+            "asleep or off".into()
         } else if h.ever {
             "not answering".into()
         } else {

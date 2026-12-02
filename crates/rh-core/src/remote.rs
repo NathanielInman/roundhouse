@@ -8,6 +8,7 @@
 //! refused. One request per connection, a 2 s deadline each way, and only
 //! `{"cmd":"lamp","token":"..."}` is answered.
 
+use crate::config::RemoteHostConfig;
 use crate::model::{Host, Lamp, RemoteHost, Session, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
@@ -17,14 +18,18 @@ use std::time::Duration;
 /// The default port, when an address leaves it out.
 pub const PORT: u16 = 7461;
 const DEADLINE: Duration = Duration::from_secs(2);
+/// Asks missed in a row before a host counts as not answering.
+pub const MISSES: u32 = 2;
 
 /// What a remote reader gets: enough for a lamp, nothing about apps, ports
 /// or disks beyond the reasons' words.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
 pub struct View {
+    /// The wire format; 0 from a daemon before 0.5.
+    pub proto: u32,
     pub host: Host,
     pub lamp: Lamp,
-    #[serde(default)]
     pub session: Option<Session>,
     pub now: f64,
 }
@@ -48,6 +53,7 @@ fn own(lamp: &Lamp) -> Lamp {
 impl View {
     pub fn of(s: &Snapshot) -> View {
         View {
+            proto: crate::protocol::PROTO,
             host: s.host.clone(),
             lamp: own(&s.lamp),
             session: s.session.clone(),
@@ -157,7 +163,8 @@ pub fn ask(addr: &str, token: &str) -> Option<View> {
 }
 
 /// Folds an answer (or its absence) into what the drawer shows for a host.
-pub fn fold(prev: Option<&RemoteHost>, name: &str, addr: &str, view: Option<View>) -> RemoteHost {
+pub fn fold(prev: Option<&RemoteHost>, host: &RemoteHostConfig, view: Option<View>) -> RemoteHost {
+    let (name, addr) = (host.name.as_str(), host.addr.as_str());
     match view {
         Some(v) => {
             // A daemon from before 0.5 serves its watched machines' reasons
@@ -167,24 +174,27 @@ pub fn fold(prev: Option<&RemoteHost>, name: &str, addr: &str, view: Option<View
                 name: name.into(),
                 addr: addr.into(),
                 online: true,
+                misses: 0,
+                sleeps: host.sleeps,
                 ever: true,
                 hostname: v.host.name,
                 level: lamp.level,
-                reasons: lamp
-                    .reasons
-                    .into_iter()
-                    .map(|r| (r.level, r.text))
-                    .collect(),
+                reasons: lamp.reasons,
                 session: v.session.is_some(),
             }
         }
-        None => RemoteHost {
-            name: name.into(),
-            addr: addr.into(),
-            online: false,
-            ever: prev.is_some_and(|p| p.ever),
-            ..prev.cloned().unwrap_or_default()
-        },
+        None => {
+            let misses = prev.map_or(0, |p| p.misses) + 1;
+            RemoteHost {
+                name: name.into(),
+                addr: addr.into(),
+                // An upgrade or a lost packet is one miss, not an alarm.
+                online: misses < MISSES && prev.is_some_and(|p| p.online),
+                misses,
+                sleeps: host.sleeps,
+                ..prev.cloned().unwrap_or_default()
+            }
+        }
     }
 }
 
@@ -192,6 +202,14 @@ pub fn fold(prev: Option<&RemoteHost>, name: &str, addr: &str, view: Option<View
 mod tests {
     use super::*;
     use crate::model::{Level, Reason};
+
+    fn host(name: &str, addr: &str) -> RemoteHostConfig {
+        RemoteHostConfig {
+            name: name.into(),
+            addr: addr.into(),
+            ..Default::default()
+        }
+    }
 
     fn view() -> View {
         let mut v = View {
@@ -274,8 +292,8 @@ mod tests {
         let (mut a, mut b) = (full(96), full(10));
         let round = |a: &mut Snapshot, b: &mut Snapshot| {
             let (va, vb) = (View::of(a), View::of(b));
-            a.remotes = vec![fold(None, "bee", "b", Some(vb))];
-            b.remotes = vec![fold(None, "ay", "a", Some(va))];
+            a.remotes = vec![fold(None, &host("bee", "b"), Some(vb))];
+            b.remotes = vec![fold(None, &host("ay", "a"), Some(va))];
             a.lamp = evaluate(a, &t);
             b.lamp = evaluate(b, &t);
         };
@@ -293,19 +311,58 @@ mod tests {
         // A peer that still serves them is filtered on the way in.
         let mut v = view();
         v.lamp.reasons[0].key = "remote:bee".into();
-        let h = fold(None, "ay", "a", Some(v));
+        let h = fold(None, &host("ay", "a"), Some(v));
         assert_eq!((h.level, h.reasons.len()), (Level::Calm, 0));
     }
 
     #[test]
     fn a_host_that_went_away_keeps_its_last_words() {
-        let up = fold(None, "rime", "100.1.2.3", Some(view()));
+        let rime = host("rime", "100.1.2.3");
+        let up = fold(None, &rime, Some(view()));
         assert!(up.online && up.ever);
-        assert_eq!(up.reasons[0].1, "/mnt/tank is 96% full");
-        let down = fold(Some(&up), "rime", "100.1.2.3", None);
+        assert_eq!(up.reasons[0].text, "/mnt/tank is 96% full");
+        // One missed ask (it was upgrading) is not news.
+        let missed = fold(Some(&up), &rime, None);
+        assert!(missed.online && missed.misses == 1);
+        assert_eq!(missed.reasons, up.reasons);
+        let down = fold(Some(&missed), &rime, None);
         assert!(!down.online && down.ever);
         assert_eq!(down.hostname, "rime");
-        let never = fold(None, "vps", "100.9.9.9", None);
-        assert!(!never.ever);
+        assert!(fold(Some(&down), &rime, Some(view())).online);
+        let never = fold(None, &host("vps", "100.9.9.9"), None);
+        assert!(!never.ever && !never.online);
+    }
+
+    /// What other machines' daemons read, whatever version they are: it may
+    /// only grow. Add to the fixture when a field is added; never remove one.
+    #[test]
+    fn the_view_contract_only_grows() {
+        let mut v = view();
+        v.proto = crate::protocol::PROTO;
+        v.session = Some(Session::default());
+        crate::lamp::tests::covers(
+            &serde_json::from_str(include_str!("../testdata/view-contract.json")).unwrap(),
+            &serde_json::to_value(&v).unwrap(),
+            "view",
+        );
+    }
+
+    /// A reply from a daemon newer than this one, with a level and fields it
+    /// has never heard of, is an answer.
+    #[test]
+    fn a_newer_peer_is_not_a_silent_one() {
+        let v = parse_reply(
+            r#"{"ok":true,"view":{"proto":9,"host":{"name":"rime","rack":3},"lamp":{"level":"muted","reasons":[{"level":"doom","text":"new","colour":"mauve"}]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(v.proto, 9);
+        assert_eq!(v.lamp.level, Level::HeadsUp);
+        assert_eq!(v.lamp.reasons[0].text, "new");
+        // And one from 0.4 is too.
+        let v = parse_reply(
+            r#"{"ok":true,"view":{"host":{"name":"old","os":"","kernel":"","uptime":1.0},"lamp":{"level":"act","reasons":[{"level":"act","text":"x","tab":"storage","key":"fs:/"}]},"session":null,"now":5.0}}"#,
+        )
+        .unwrap();
+        assert_eq!((v.proto, v.lamp.level), (0, Level::Act));
     }
 }

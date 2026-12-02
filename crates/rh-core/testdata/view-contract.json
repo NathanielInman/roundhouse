@@ -1,0 +1,25 @@
+{
+  "proto": 1,
+  "host": {
+    "name": "rime",
+    "os": "Arch Linux",
+    "kernel": "7.3.5-arch1-1",
+    "uptime": 1.0
+  },
+  "lamp": {
+    "level": "act",
+    "reasons": [
+      {
+        "level": "act",
+        "text": "/mnt/tank is 96% full",
+        "tab": "storage",
+        "key": "fs:/mnt/tank"
+      }
+    ]
+  },
+  "session": {
+    "since": 1.0,
+    "auto": false
+  },
+  "now": 1.0
+}

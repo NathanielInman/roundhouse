@@ -327,6 +327,7 @@ fn handle(shared: Shared, stream: Stream) {
         let reply = match req {
             Request::Ping => Reply {
                 version: Some(env!("CARGO_PKG_VERSION").into()),
+                proto: Some(rh_core::protocol::PROTO),
                 started: Some(*STARTED.get_or_init(rh_core::now)),
                 stale: rh_core::paths::exe_replaced(),
                 ..Reply::ok()
@@ -353,6 +354,7 @@ fn handle(shared: Shared, stream: Stream) {
                 match kind {
                     SubKind::Board => {
                         let mut first = vec![event_line(&Event::Snapshot {
+                            proto: rh_core::protocol::PROTO,
                             snapshot: Box::new(st.snap.clone()),
                         })];
                         if let Some(p) = st.pending.take() {
@@ -460,12 +462,12 @@ fn remote_watcher(shared: Shared) {
             .map(|h| {
                 let view = rh_core::remote::ask(&h.addr, &h.token);
                 let before = prev.iter().find(|p| p.name == h.name);
-                rh_core::remote::fold(before, &h.name, &h.addr, view)
+                rh_core::remote::fold(before, h, view)
             })
             .collect();
         // A host that is not answering is asked again sooner, so one that
         // was starting or rebooting shows up quickly.
-        let missing = remotes.iter().any(|h| !h.online);
+        let missing = remotes.iter().any(|h| h.misses > 0 && !h.sleeps);
         let mut st = lock.lock().unwrap();
         // A host that changed its mind is news: sample now, not at the
         // next tick.
@@ -598,6 +600,7 @@ fn sampler(shared: Shared) {
         history.record(&snap);
         let bar = serde_json::to_string(&crate::bar::line(&snap, &cfg)).unwrap_or_default();
         let ev = event_line(&Event::Snapshot {
+            proto: rh_core::protocol::PROTO,
             snapshot: Box::new(snap.clone()),
         });
 

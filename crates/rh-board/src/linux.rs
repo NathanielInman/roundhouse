@@ -68,6 +68,7 @@ fn watch(path: std::path::PathBuf, on_change: impl Fn() + 'static) {
 fn connection(tx: async_channel::Sender<Msg>) {
     loop {
         if let Ok(events) = rh_core::protocol::subscribe(SubKind::Board) {
+            let mut complained = false;
             for ev in events {
                 match ev {
                     Ok(e) => {
@@ -75,8 +76,16 @@ fn connection(tx: async_channel::Sender<Msg>) {
                             return;
                         }
                     }
-                    Err(_) => break,
+                    // One line this build cannot read is not a lost daemon.
+                    Err(e) if !complained => {
+                        complained = true;
+                        eprintln!("rh-board: skipped an event: {e}");
+                    }
+                    Err(_) => {}
                 }
+            }
+            if tx.send_blocking(Msg::Disconnected).is_err() {
+                return;
             }
         }
         std::thread::sleep(Duration::from_millis(800));

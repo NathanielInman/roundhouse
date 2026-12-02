@@ -349,16 +349,18 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
     // that answered before and stopped is a heads-up of its own.
     for h in &s.remotes {
         if h.online {
-            if let Some((level, text)) = h.reasons.first() {
+            for x in &h.reasons {
+                // A daemon from before keys still says which by its words.
+                let key = if x.key.is_empty() { &x.text } else { &x.key };
                 r.push(
-                    format!("{REMOTE_KEY}{}", h.name),
-                    *level,
+                    format!("{REMOTE_KEY}{}:{key}", h.name),
+                    x.level,
                     "network",
-                    format!("{}: {text}", h.name),
+                    format!("{}: {}", h.name, x.text),
                     Kind::Steady,
                 );
             }
-        } else if h.ever {
+        } else if h.ever && !h.sleeps {
             r.push(
                 format!("{REMOTE_KEY}{}", h.name),
                 Level::HeadsUp,
@@ -538,7 +540,7 @@ impl LampState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::{Disk, Filesystem, Psi};
 
@@ -861,34 +863,39 @@ mod tests {
             .all(|r| r.key != "net.route"));
     }
 
+    /// Every field of `fixture` is in `out` with the same type, and the words
+    /// of an enum (`level`) are the same words.
+    pub(crate) fn covers(fixture: &serde_json::Value, out: &serde_json::Value, path: &str) {
+        use serde_json::Value;
+        match (fixture, out) {
+            (Value::Object(f), Value::Object(o)) => {
+                for (k, v) in f {
+                    let next = format!("{path}.{k}");
+                    let got = o.get(k).unwrap_or_else(|| panic!("{next} is gone"));
+                    covers(v, got, &next);
+                }
+            }
+            (Value::Array(f), Value::Array(o)) => {
+                if let Some(f0) = f.first() {
+                    let o0 = o.first().unwrap_or_else(|| panic!("{path} is empty"));
+                    covers(f0, o0, &format!("{path}[0]"));
+                }
+            }
+            (f, o) if path.ends_with(".level") => assert_eq!(f, o, "{path} changed its words"),
+            (f, o) => assert_eq!(
+                std::mem::discriminant(f),
+                std::mem::discriminant(o),
+                "{path} changed type"
+            ),
+        }
+    }
+
     /// Every field and type in the checked-in lamp is still sent: other
     /// machines' daemons (`remote.hosts`) and scripts reading `rh status
     /// --json` read this shape, so it may only grow. Add to the fixture when a
     /// field is added; never remove one.
     #[test]
     fn the_lamp_contract_only_grows() {
-        fn covers(fixture: &serde_json::Value, out: &serde_json::Value, path: &str) {
-            use serde_json::Value;
-            match (fixture, out) {
-                (Value::Object(f), Value::Object(o)) => {
-                    for (k, v) in f {
-                        let next = format!("{path}.{k}");
-                        let got = o.get(k).unwrap_or_else(|| panic!("{next} is gone"));
-                        covers(v, got, &next);
-                    }
-                }
-                (Value::Array(f), Value::Array(o)) => {
-                    if let (Some(f0), Some(o0)) = (f.first(), o.first()) {
-                        covers(f0, o0, &format!("{path}[0]"));
-                    }
-                }
-                (f, o) => assert_eq!(
-                    std::mem::discriminant(f),
-                    std::mem::discriminant(o),
-                    "{path} changed type"
-                ),
-            }
-        }
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../testdata/lamp-contract.json")).unwrap();
         let mut s = Snapshot::default();
@@ -910,14 +917,30 @@ mod tests {
             online: true,
             ever: true,
             level: Level::Act,
-            reasons: vec![(Level::Act, "/mnt/tank is 96% full".into())],
+            reasons: vec![
+                Reason {
+                    level: Level::Act,
+                    text: "/mnt/tank is 96% full".into(),
+                    tab: "storage".into(),
+                    key: "fs:/mnt/tank".into(),
+                },
+                Reason {
+                    level: Level::HeadsUp,
+                    text: "from before keys".into(),
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         });
         let lamp = evaluate(&s, &LampConfig::default());
         assert_eq!(lamp.level, Level::Act);
         assert_eq!(lamp.reasons[0].text, "rime: /mnt/tank is 96% full");
+        assert_eq!(lamp.reasons[0].key, "remote:rime:fs:/mnt/tank");
+        assert_eq!(lamp.reasons[1].key, "remote:rime:from before keys");
         s.remotes[0].online = false;
         let lamp = evaluate(&s, &LampConfig::default());
         assert_eq!(lamp.reasons[0].text, "rime is not answering");
+        s.remotes[0].sleeps = true;
+        assert_eq!(evaluate(&s, &LampConfig::default()).level, Level::Calm);
     }
 }

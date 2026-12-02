@@ -28,9 +28,10 @@ test with a real sample when you touch one.
 `crates/rh/tests/daemon.rs` drives a real daemon in a throwaway directory,
 with `ROUNDHOUSE_BOARD=/bin/true` so no drawer opens. The lamp's JSON is a
 contract with other machines' daemons and scripts:
-`crates/rh-core/testdata/lamp-contract.json` holds every field they may
-read, and a test fails if one disappears or changes type. Add new fields to
-the fixture; never remove one.
+`lamp-contract.json` and `view-contract.json` in `crates/rh-core/testdata`
+hold every field they may read, and a test fails if one disappears, changes
+type or (for `level`) changes its words. Add new fields to the fixtures;
+never remove one.
 
 ## Release
 

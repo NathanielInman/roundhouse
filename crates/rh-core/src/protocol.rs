@@ -7,6 +7,12 @@ use crate::Anchor;
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
+/// The wire format's number: in a `ping` reply, every snapshot event and the
+/// view other machines read. It goes up when a reader of the old format would
+/// misread the new one; a new field or a new word in an enum does not need
+/// it, because readers ignore the one and have a fallback for the other.
+pub const PROTO: u32 = 1;
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SubKind {
@@ -68,6 +74,9 @@ pub struct Reply {
     pub snapshot: Option<Box<Snapshot>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// In a `ping` reply: the wire format ([`PROTO`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proto: Option<u32>,
     /// In a `ping` reply: when the daemon started (Unix seconds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started: Option<f64>,
@@ -98,6 +107,9 @@ impl Reply {
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     Snapshot {
+        /// The daemon's wire format; 0 from a daemon before 0.5.
+        #[serde(default)]
+        proto: u32,
         snapshot: Box<Snapshot>,
     },
     Show {
@@ -116,6 +128,9 @@ pub enum Event {
     /// The daemon is going away for good (a restart or an upgrade): the
     /// drawer exits, and the daemon starts the new one when it is needed.
     Quit,
+    /// An event this build does not know, from a newer daemon.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The line a waybar `custom` module with `"return-type": "json"` reads.
@@ -162,12 +177,14 @@ mod client {
         Ok(BufReader::new(s).lines())
     }
 
-    /// Subscribes and yields parsed events.
-    pub fn subscribe(kind: SubKind) -> Result<impl Iterator<Item = Result<Event>>> {
-        Ok(subscribe_raw(kind)?.map(|l| {
-            let l = l?;
-            serde_json::from_str::<Event>(&l).map_err(|e| anyhow!("bad event: {e}"))
-        }))
+    /// Subscribes and yields parsed events until the daemon goes away. A line
+    /// that does not parse is an `Err` and the stream goes on.
+    pub fn subscribe(
+        kind: SubKind,
+    ) -> Result<impl Iterator<Item = std::result::Result<Event, serde_json::Error>>> {
+        Ok(subscribe_raw(kind)?
+            .map_while(std::io::Result::ok)
+            .map(|l| serde_json::from_str::<Event>(&l)))
     }
 }
 
@@ -223,6 +240,9 @@ mod tests {
         assert_eq!(e, r#"{"event":"hide"}"#);
         let e = serde_json::to_string(&Event::Quit).unwrap();
         assert_eq!(e, r#"{"event":"quit"}"#);
+        // A newer daemon's event is not a broken stream.
+        let e: Event = serde_json::from_str(r#"{"event":"dance","to":"waltz"}"#).unwrap();
+        assert_eq!(e, Event::Unknown);
     }
 
     #[test]

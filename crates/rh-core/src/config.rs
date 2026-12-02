@@ -39,6 +39,8 @@ pub struct RemoteHostConfig {
     /// `host` or `host:port`.
     pub addr: String,
     pub token: String,
+    /// A machine that is often off or asleep: not answering lights nothing.
+    pub sleeps: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

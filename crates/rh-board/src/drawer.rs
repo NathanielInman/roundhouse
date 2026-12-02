@@ -18,6 +18,8 @@ pub enum Msg {
     /// Another app's drawer opened: close this one.
     OtherDrawerOpened,
     Event(Event),
+    /// The daemon went away; what is on screen is no longer news.
+    Disconnected,
     /// A watched stylesheet or the config changed.
     Restyle,
 }
@@ -891,7 +893,27 @@ impl Drawer {
     pub fn handle(self: &Rc<Self>, msg: Msg) {
         match msg {
             Msg::OtherDrawerOpened => self.hide(),
-            Msg::Event(Event::Snapshot { snapshot }) => {
+            Msg::Disconnected => {
+                *self.snap.borrow_mut() = None;
+                if self.visible.get() {
+                    self.render();
+                }
+            }
+            Msg::Event(Event::Snapshot { proto, snapshot }) => {
+                if proto > rh_core::protocol::PROTO {
+                    // This drawer is older than the daemon and would misread
+                    // it. The daemon starts the installed one on the next
+                    // click.
+                    eprintln!(
+                        "rh-board: the daemon speaks protocol {proto}, this drawer {}; install the matching rh-board",
+                        rh_core::protocol::PROTO
+                    );
+                    std::process::exit(1);
+                }
+                // The daemon was away, so it does not know the drawer is open.
+                if self.snap.borrow().is_none() && self.visible.get() {
+                    send_quiet(Request::BoardVisible { visible: true });
+                }
                 *self.snap.borrow_mut() = Some(*snapshot);
                 if self.visible.get() {
                     self.render();
@@ -905,6 +927,7 @@ impl Drawer {
                     self.show(anchor, tab);
                 }
             }
+            Msg::Event(Event::Unknown) => {}
             Msg::Event(Event::Hide) => self.hide(),
             // The daemon is restarting or was upgraded; it starts the new
             // drawer the next time one is asked for.
@@ -1046,6 +1069,13 @@ impl Drawer {
         let Some(s) = snap.as_ref() else {
             self.host.set_label("Roundhouse");
             self.sub.set_label("waiting for the daemon");
+            for c in ["calm", "heads-up", "act"] {
+                self.lamp.remove_css_class(c);
+                self.chip.remove_css_class(c);
+            }
+            self.chip.set_label("offline");
+            self.foot
+                .set_label("These numbers are from before the daemon stopped");
             return;
         };
         let cfg = self.cfg.borrow();
@@ -1369,9 +1399,11 @@ impl Drawer {
                     let words = h
                         .reasons
                         .first()
-                        .map(|(_, t)| t.clone())
+                        .map(|r| r.text.clone())
                         .unwrap_or_else(|| "calm".into());
                     (words, h.level.as_str())
+                } else if h.ever && h.sleeps {
+                    ("asleep or off".to_string(), "")
                 } else if h.ever {
                     ("not answering".to_string(), "heads-up")
                 } else {

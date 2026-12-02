@@ -39,6 +39,7 @@ pub struct Snapshot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
 pub struct Host {
     pub name: String,
     pub os: String,
@@ -378,13 +379,24 @@ pub struct Gpu {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", from = "String")]
 pub enum DiskKind {
     #[default]
     Local,
     Network,
     /// An automount point with nothing mounted on it right now.
     OnDemand,
+}
+
+/// A kind from a newer daemon reads as a local disk.
+impl From<String> for DiskKind {
+    fn from(s: String) -> DiskKind {
+        match s.as_str() {
+            "network" => DiskKind::Network,
+            "ondemand" => DiskKind::OnDemand,
+            _ => DiskKind::Local,
+        }
+    }
 }
 
 /// One physical disk (or network share) and the filesystems on it.
@@ -471,12 +483,24 @@ pub struct AppUsage {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Default)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", from = "String")]
 pub enum Level {
     #[default]
     Calm,
     HeadsUp,
     Act,
+}
+
+/// A word from a newer daemon reads as heads-up: something is said, and not
+/// knowing the word is no reason to call it calm.
+impl From<String> for Level {
+    fn from(s: String) -> Level {
+        match s.as_str() {
+            "calm" => Level::Calm,
+            "act" => Level::Act,
+            _ => Level::HeadsUp,
+        }
+    }
 }
 
 impl Level {
@@ -514,18 +538,19 @@ impl TempLimit {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
 pub struct Reason {
     pub level: Level,
     pub text: String,
     /// The drawer tab that explains it.
     pub tab: String,
     /// Which rule raised it (`cpu.temp`, `fs:/data`), stable across samples.
-    #[serde(default)]
     pub key: String,
 }
 
 /// The bar lamp: the most urgent level and every reason behind it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
 pub struct Lamp {
     pub level: Level,
     pub reasons: Vec<Reason>,
@@ -537,15 +562,21 @@ pub struct RemoteHost {
     /// The name in the config.
     pub name: String,
     pub addr: String,
-    /// It answered the last time it was asked.
+    /// It answers: one missed ask is not a failure, two in a row are.
     pub online: bool,
+    /// Asks missed in a row.
+    #[serde(default)]
+    pub misses: u32,
+    /// It may be off or asleep (`sleeps`), so not answering lights nothing.
+    #[serde(default)]
+    pub sleeps: bool,
     /// It has answered at least once since the daemon started.
     pub ever: bool,
     /// Its own host name.
     pub hostname: String,
     pub level: Level,
-    /// Its reasons, most urgent first.
-    pub reasons: Vec<(Level, String)>,
+    /// Its reasons, most urgent first, as it words them.
+    pub reasons: Vec<Reason>,
     /// It is in a recording session.
     pub session: bool,
 }
@@ -730,4 +761,30 @@ pub struct Session {
     /// rather than with `rh session on`.
     #[serde(default)]
     pub auto: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_round_trip_and_new_ones_have_a_fallback() {
+        for l in [Level::Calm, Level::HeadsUp, Level::Act] {
+            let w = serde_json::to_string(&l).unwrap();
+            assert_eq!(w, format!("\"{}\"", l.as_str()));
+            assert_eq!(serde_json::from_str::<Level>(&w).unwrap(), l);
+        }
+        assert_eq!(
+            serde_json::from_str::<Level>("\"muted\"").unwrap(),
+            Level::HeadsUp
+        );
+        for k in [DiskKind::Local, DiskKind::Network, DiskKind::OnDemand] {
+            let w = serde_json::to_string(&k).unwrap();
+            assert_eq!(serde_json::from_str::<DiskKind>(&w).unwrap(), k);
+        }
+        assert_eq!(
+            serde_json::from_str::<DiskKind>("\"tape\"").unwrap(),
+            DiskKind::Local
+        );
+    }
 }
