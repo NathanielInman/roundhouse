@@ -496,8 +496,8 @@ fn remote_watcher(shared: Shared) {
         };
         let remotes: Vec<_> = hosts
             .iter()
-            .map(|h| {
-                let view = rh_core::remote::ask(&h.addr, &h.token);
+            .zip(rh_core::remote::ask_all(&hosts))
+            .map(|(h, view)| {
                 let before = prev.iter().find(|p| p.name == h.name);
                 rh_core::remote::fold(before, h, view)
             })
@@ -539,12 +539,14 @@ fn remote_server(shared: Shared, addr: std::net::SocketAddr) {
         }
     };
     eprintln!("rh: serving the lamp on {addr}");
-    let busy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let serving = Arc::new(rh_core::remote::Serving::default());
     for stream in listener.incoming().flatten() {
-        // A handful at a time; anyone past that waits for the next try.
-        if busy.load(std::sync::atomic::Ordering::Relaxed) >= 8 {
-            continue;
-        }
+        // Anyone past their share waits for the next try.
+        let place = match stream.peer_addr() {
+            Ok(a) => serving.place(a.ip()),
+            Err(_) => None,
+        };
+        let Some(place) = place else { continue };
         let (view, token) = {
             let st = shared.0.lock().unwrap();
             (
@@ -552,11 +554,9 @@ fn remote_server(shared: Shared, addr: std::net::SocketAddr) {
                 st.cfg.remote.token.clone(),
             )
         };
-        let b = busy.clone();
-        b.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         std::thread::spawn(move || {
+            let _place = place;
             rh_core::remote::serve(stream, &token, &view);
-            b.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         });
     }
 }

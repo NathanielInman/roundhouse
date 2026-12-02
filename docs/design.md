@@ -416,12 +416,14 @@ one address, port 7461 by default.
 a tailnet IP. Each connection sends one line,
 `{"cmd":"lamp","token":"..."}`, and gets `{"ok":true,"view":{...}}` back
 when the token matches `remote.token` (compared in constant time); nothing
-is served without a token. Reads and writes have a 2 s deadline, and at most
-eight connections are served at once. The listen address is read once, at
+is served without a token. A request has 2 s to arrive, however it trickles
+in, and at most 32 connections are served at once, four from one address, so
+one peer cannot keep the others out. The listen address is read once, at
 daemon start.
 
 Each `[[remote.hosts]]` entry (`name`, `addr`, `token`) is asked on its own
-thread every 5 s while the drawer is open or a host is not answering,
+thread, with a deadline for resolving its name too, so one that is down does
+not delay the rest, every 5 s while the drawer is open or a host is not answering,
 and every 15 s otherwise. Each of a host's
 reasons lights this lamp at its level, under its name ("rime: /mnt/tank is
 96% full") and its key (`remote:rime:fs:/mnt/tank`). A host that answered

@@ -11,9 +11,11 @@
 use crate::config::RemoteHostConfig;
 use crate::model::{Host, Lamp, Reason, RemoteHost, Session, Snapshot};
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Write};
+use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// The default port, when an address leaves it out.
 pub const PORT: u16 = 7461;
@@ -112,23 +114,87 @@ pub fn answer(line: &str, token: &str, view: &View) -> String {
     reply.to_string()
 }
 
-/// Serves one connection: one line in, one line out.
-pub fn serve(stream: TcpStream, token: &str, view: &View) {
-    let _ = stream.set_read_timeout(Some(DEADLINE));
-    let _ = stream.set_write_timeout(Some(DEADLINE));
-    let Ok(read_half) = stream.try_clone() else {
-        return;
-    };
-    let mut line = String::new();
-    // A line longer than 4 KiB is not a request.
-    if BufReader::new(std::io::Read::take(read_half, 4096))
-        .read_line(&mut line)
-        .is_err()
-    {
-        return;
+/// Reads one line of at most `cap` bytes, all of it within the deadline: a
+/// peer that sends a byte a second does not get longer than one that sends
+/// nothing.
+fn read_line_by(s: &mut TcpStream, cap: usize, by: Instant) -> Option<String> {
+    let mut line = vec![];
+    let mut buf = [0u8; 4096];
+    loop {
+        let left = by.checked_duration_since(Instant::now())?;
+        s.set_read_timeout(Some(left.max(Duration::from_millis(1))))
+            .ok()?;
+        let n = s.read(&mut buf).ok()?;
+        line.extend_from_slice(&buf[..n]);
+        if let Some(end) = line.iter().position(|b| *b == b'\n') {
+            line.truncate(end);
+            break;
+        }
+        if n == 0 {
+            break;
+        }
+        if line.len() >= cap {
+            return None;
+        }
     }
-    let mut w = stream;
-    let _ = writeln!(w, "{}", answer(line.trim(), token, view));
+    String::from_utf8(line).ok()
+}
+
+/// Serves one connection: one line in, one line out.
+pub fn serve(mut stream: TcpStream, token: &str, view: &View) {
+    let _ = stream.set_write_timeout(Some(DEADLINE));
+    // A line longer than 4 KiB is not a request.
+    if let Some(line) = read_line_by(&mut stream, 4096, Instant::now() + DEADLINE) {
+        let _ = writeln!(stream, "{}", answer(line.trim(), token, view));
+    }
+}
+
+/// Connections served at once, in all and from one address, so one peer
+/// cannot keep the others out.
+const SERVE_ALL: usize = 32;
+const SERVE_EACH: usize = 4;
+
+/// Who is being served.
+#[derive(Debug, Default)]
+pub struct Serving(Mutex<HashMap<IpAddr, usize>>);
+
+/// One connection's place, given up when it is dropped.
+pub struct Place {
+    of: Arc<Serving>,
+    ip: IpAddr,
+}
+
+impl Serving {
+    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<IpAddr, usize>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A place for `ip`, or `None` when it has its share or all are taken.
+    pub fn place(self: &Arc<Self>, ip: IpAddr) -> Option<Place> {
+        let mut m = self.map();
+        let all: usize = m.values().sum();
+        let mine = m.get(&ip).copied().unwrap_or(0);
+        if all >= SERVE_ALL || mine >= SERVE_EACH {
+            return None;
+        }
+        m.insert(ip, mine + 1);
+        Some(Place {
+            of: self.clone(),
+            ip,
+        })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut m = self.of.map();
+        if let Some(n) = m.get_mut(&self.ip) {
+            *n -= 1;
+            if *n == 0 {
+                m.remove(&self.ip);
+            }
+        }
+    }
 }
 
 /// Reads a reply into a view.
@@ -152,17 +218,39 @@ pub fn ask(addr: &str, token: &str) -> Option<View> {
     } else {
         format!("{addr}:{PORT}")
     };
-    let sa = target.to_socket_addrs().ok()?.next()?;
+    let sa = resolve(target)?;
     let mut s = TcpStream::connect_timeout(&sa, DEADLINE).ok()?;
-    s.set_read_timeout(Some(DEADLINE)).ok()?;
     s.set_write_timeout(Some(DEADLINE)).ok()?;
     let req = serde_json::json!({"cmd": "lamp", "token": token});
     writeln!(s, "{req}").ok()?;
-    let mut line = String::new();
-    BufReader::new(std::io::Read::take(s, 1 << 20))
-        .read_line(&mut line)
-        .ok()?;
+    let line = read_line_by(&mut s, 1 << 20, Instant::now() + DEADLINE)?;
     parse_reply(&line)
+}
+
+/// Resolves `host:port` on a thread of its own, since the system resolver has
+/// no deadline.
+fn resolve(target: String) -> Option<SocketAddr> {
+    if let Ok(sa) = target.parse() {
+        return Some(sa);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(target.to_socket_addrs().ok().and_then(|mut a| a.next()));
+    });
+    rx.recv_timeout(DEADLINE).ok()?
+}
+
+/// Asks every host at once, each on its own thread, so one that is down does
+/// not delay the rest. Resolving, connecting and reading have a deadline
+/// each, so this returns within a few seconds.
+pub fn ask_all(hosts: &[RemoteHostConfig]) -> Vec<Option<View>> {
+    std::thread::scope(|s| {
+        let asks: Vec<_> = hosts
+            .iter()
+            .map(|h| s.spawn(|| ask(&h.addr, &h.token)))
+            .collect();
+        asks.into_iter().map(|t| t.join().ok().flatten()).collect()
+    })
 }
 
 /// Folds an answer (or its absence) into what the drawer shows for a host.
@@ -244,6 +332,59 @@ mod tests {
             "[fd7a:115c:a1e0::1]:7461".parse().unwrap()
         );
         assert!(listen_addr("rime").is_err());
+    }
+
+    /// A peer that keeps sending without ever finishing its line is cut off
+    /// at the deadline, not each time it sends.
+    #[test]
+    fn a_slow_peer_gets_one_deadline() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap();
+        let peer = std::thread::spawn(move || {
+            let mut s = TcpStream::connect(at).unwrap();
+            for _ in 0..40 {
+                if s.write_all(b" ").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let (mut s, _) = l.accept().unwrap();
+        let start = Instant::now();
+        let by = start + Duration::from_millis(300);
+        assert_eq!(read_line_by(&mut s, 4096, by), None);
+        assert!(start.elapsed() < Duration::from_millis(1500));
+        drop(s);
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn one_peer_cannot_take_every_place() {
+        let s = Arc::new(Serving::default());
+        let a: IpAddr = "100.1.1.1".parse().unwrap();
+        let b: IpAddr = "100.1.1.2".parse().unwrap();
+        let mut held: Vec<_> = (0..SERVE_EACH).map(|_| s.place(a).unwrap()).collect();
+        assert!(s.place(a).is_none());
+        assert!(s.place(b).is_some());
+        held.pop();
+        assert!(s.place(a).is_some());
+        drop(held);
+        assert!(s.map().is_empty());
+    }
+
+    #[test]
+    fn hosts_are_asked_at_once() {
+        // Two that accept and never answer cost one deadline, not two.
+        let ls: Vec<_> = (0..2)
+            .map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .collect();
+        let hosts: Vec<_> = ls
+            .iter()
+            .map(|l| host("x", &l.local_addr().unwrap().to_string()))
+            .collect();
+        let start = Instant::now();
+        assert_eq!(ask_all(&hosts), [None, None]);
+        assert!(start.elapsed() < DEADLINE + DEADLINE / 2);
     }
 
     #[test]
