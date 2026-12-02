@@ -54,7 +54,7 @@ pub fn line(snap: &Snapshot, cfg: &Config) -> BarLine {
     }
     if let Some(s) = &snap.session {
         tip.push(format!(
-            "Recording session · {} · heavy builds wait",
+            "Recording session · {} · watching for dropouts",
             rh_core::duration(snap.now - s.since)
         ));
     }

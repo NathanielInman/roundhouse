@@ -62,6 +62,9 @@ pub struct Reply {
     pub snapshot: Option<Box<Snapshot>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// In a `ping` reply: when the daemon started (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<f64>,
     /// In a `ping` reply: the daemon's binary was replaced by an upgrade, so
     /// it is running old code and should be restarted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

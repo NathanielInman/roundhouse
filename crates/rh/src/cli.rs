@@ -46,8 +46,85 @@ fn value(args: &[String], name: &str) -> Option<String> {
     })
 }
 
+/// One command's lines from the help.
+fn usage(cmd: &str) -> String {
+    let mut out = String::from("Usage:\n");
+    let mut on = false;
+    for l in HELP.lines() {
+        if let Some(rest) = l.strip_prefix("  rh ") {
+            on = rest.split_whitespace().next() == Some(cmd);
+        } else if !l.starts_with("   ") {
+            on = false;
+        }
+        if on {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// What a command takes, so a typo is an error instead of being ignored:
+/// its flags, its options with a value, and how many plain words.
+fn takes(cmd: &str) -> Option<(&'static [&'static str], &'static [&'static str], usize)> {
+    Some(match cmd {
+        "toggle" | "show" => (&["--center"], &["--tab"], 0),
+        "status" => (&["--json", "--show-ip"], &[], 0),
+        "history" => (&["--json"], &["--since"], 0),
+        "doctor" => (&["--audio"], &[], 0),
+        "session" => (&[], &[], 1),
+        "hide" | "bar" | "daemon" | "restart" => (&[], &[], 0),
+        _ => return None,
+    })
+}
+
+fn check_args(cmd: &str, rest: &[String]) -> Result<()> {
+    let Some((flags, values, words)) = takes(cmd) else {
+        return Ok(());
+    };
+    let mut plain = 0;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let name = a.split('=').next().unwrap_or(a);
+        if flags.contains(&a.as_str()) {
+            continue;
+        }
+        if values.contains(&name) {
+            let v = match a.split_once('=') {
+                Some((_, v)) => Some(v),
+                None => it.next().map(String::as_str),
+            };
+            if v.is_none_or(|v| v.is_empty() || v.starts_with("--")) {
+                return Err(anyhow!("{name} needs a value (try `rh {cmd} --help`)"));
+            }
+            continue;
+        }
+        if !a.starts_with('-') && plain < words {
+            plain += 1;
+            continue;
+        }
+        return Err(anyhow!(
+            "`rh {cmd}` does not take `{a}` (try `rh {cmd} --help`)"
+        ));
+    }
+    if let Some(t) = value(rest, "--tab") {
+        let tabs = rh_core::config::TABS;
+        if !tabs.contains(&t.as_str()) {
+            return Err(anyhow!("no tab `{t}` (one of {})", tabs.join(", ")));
+        }
+    }
+    Ok(())
+}
+
 pub fn run(args: &[String]) -> Result<i32> {
     let rest = args.get(1..).unwrap_or(&[]);
+    if let Some(cmd) = args.first().filter(|c| takes(c).is_some()) {
+        if rest.iter().any(|a| a == "--help" || a == "-h") {
+            print!("{}", usage(cmd));
+            return Ok(0);
+        }
+        check_args(cmd, rest)?;
+    }
     match args.first().map(String::as_str) {
         None | Some("help" | "-h" | "--help") => {
             print!("{HELP}");
@@ -305,7 +382,7 @@ fn history(since: &str, json: bool) -> Result<i32> {
         return Ok(0);
     }
     if entries.is_empty() {
-        println!("nothing in the last {since}: the lamp stayed calm");
+        println!("{}", quiet_history(since, span));
         return Ok(0);
     }
     for e in entries {
@@ -327,6 +404,32 @@ fn history(since: &str, json: bool) -> Result<i32> {
     Ok(0)
 }
 
+/// What an empty history means. Only changes are kept, so it is not "calm"
+/// if the lamp was lit before and stayed so, or if no daemon was watching.
+fn quiet_history(since: &str, span: f64) -> String {
+    let now = rh_core::now();
+    let ping = rh_core::protocol::request(&Request::Ping).ok();
+    let up_for = ping.as_ref().and_then(|r| r.started).map(|t| now - t);
+    let last = rh_core::history::read(&rh_core::history::file(), 0.0).pop();
+    let said = match (&last, &ping) {
+        (Some(e), Some(_)) if e.level != Level::Calm => format!(
+            "the lamp has been {} since {}",
+            e.level.as_str(),
+            rh_core::clock(e.t)
+        ),
+        (_, Some(_)) => "the lamp stayed calm".into(),
+        (_, None) => "and no daemon is running, so nothing is being recorded".into(),
+    };
+    let watched = match up_for {
+        Some(up) if up < span => format!(
+            " (this daemon has been watching for {})",
+            rh_core::duration(up)
+        ),
+        _ => String::new(),
+    };
+    format!("no changes in the last {since}: {said}{watched}")
+}
+
 fn session_line(s: &Snapshot) -> String {
     match &s.session {
         Some(x) => {
@@ -336,7 +439,7 @@ fn session_line(s: &Snapshot) -> String {
                 ""
             };
             format!(
-                "on for {} ({how}heavy builds wait)",
+                "on for {} ({how}dropouts and loud fans light the lamp)",
                 rh_core::duration(s.now - x.since)
             )
         }
@@ -1017,4 +1120,44 @@ fn doctor_setup() -> Result<i32> {
         }
     }
     Ok(if failed { 1 } else { 0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn typos_in_arguments_are_errors() {
+        assert!(check_args("status", &args("--json --show-ip")).is_ok());
+        assert!(check_args("status", &args("--jsno")).is_err());
+        assert!(check_args("status", &args("extra")).is_err());
+        assert!(check_args("history", &args("--since 24h --json")).is_ok());
+        assert!(check_args("history", &args("--since=24h")).is_ok());
+        assert!(check_args("history", &args("--since")).is_err());
+        assert!(check_args("history", &args("--since --json")).is_err());
+        assert!(check_args("toggle", &args("--tab storage --center")).is_ok());
+        assert!(check_args("toggle", &args("--tab bogus")).is_err());
+        assert!(check_args("session", &args("on")).is_ok());
+        assert!(check_args("session", &args("on off")).is_err());
+    }
+
+    /// Every command in the help has a usage text of its own and a list of
+    /// what it takes.
+    #[test]
+    fn every_command_has_help() {
+        for l in HELP.lines().filter_map(|l| l.strip_prefix("  rh ")) {
+            let cmd = l.split_whitespace().next().unwrap();
+            if cmd.starts_with('-') {
+                continue;
+            }
+            assert!(takes(cmd).is_some(), "{cmd}");
+            assert!(usage(cmd).contains(&format!("rh {cmd}")), "{cmd}");
+        }
+        assert!(usage("session").contains("fans light the lamp"));
+        assert!(!usage("status").contains("rh history"));
+    }
 }

@@ -33,7 +33,7 @@ pub fn human(bytes: u64) -> String {
     }
 }
 
-/// Formats seconds as "3d 4h", "14h 39m" or "12m".
+/// Formats seconds as "3d 4h", "14h 39m", "12m" or "40s".
 pub fn duration(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     let (d, h, m) = (s / 86_400, (s % 86_400) / 3600, (s % 3600) / 60);
@@ -41,8 +41,10 @@ pub fn duration(secs: f64) -> String {
         format!("{d}d {h}h")
     } else if h > 0 {
         format!("{h}h {m}m")
-    } else {
+    } else if m > 0 {
         format!("{m}m")
+    } else {
+        format!("{s}s")
     }
 }
 
@@ -74,13 +76,16 @@ pub fn clock(t: f64) -> String {
 
 /// Parses "30m", "24h" or "7d" into seconds.
 pub fn parse_span(s: &str) -> Option<f64> {
-    let (n, unit) = s.split_at(s.len().checked_sub(1)?);
-    let n: f64 = n.parse().ok()?;
+    let unit = s.chars().last()?;
+    let n: f64 = s.strip_suffix(unit)?.parse().ok()?;
+    if !n.is_finite() || n < 0.0 {
+        return None;
+    }
     let mult = match unit {
-        "s" => 1.0,
-        "m" => 60.0,
-        "h" => 3600.0,
-        "d" => 86_400.0,
+        's' => 1.0,
+        'm' => 60.0,
+        'h' => 3600.0,
+        'd' => 86_400.0,
         _ => return None,
     };
     Some(n * mult)
@@ -113,6 +118,9 @@ mod tests {
         assert_eq!(parse_span("30m"), Some(1800.0));
         assert_eq!(parse_span("x"), None);
         assert_eq!(parse_span(""), None);
+        assert_eq!(parse_span("5é"), None);
+        assert_eq!(parse_span("-5h"), None);
+        assert_eq!(parse_span("infh"), None);
     }
 
     #[test]
@@ -120,5 +128,6 @@ mod tests {
         assert_eq!(duration(52_740.0), "14h 39m");
         assert_eq!(duration(3.0 * 86_400.0 + 4.0 * 3600.0), "3d 4h");
         assert_eq!(duration(720.0), "12m");
+        assert_eq!(duration(40.0), "40s");
     }
 }

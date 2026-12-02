@@ -460,7 +460,8 @@ request.
 
 Replies are `{"ok":true}` with optional `snapshot`, `version` or `error`.
 `session` without `on` toggles, and its reply carries the snapshot after the
-change. A `ping` reply carries `"stale":true` from a daemon whose binary an
+change. A `ping` reply carries when the daemon `started` (so `rh history` does not
+call a stretch nobody watched calm) and `"stale":true` from a daemon whose binary an
 upgrade replaced. `quit` replies, tells the drawer to quit and exits.
 
 A `board` subscription receives `{"event":"snapshot","snapshot":{...}}` on

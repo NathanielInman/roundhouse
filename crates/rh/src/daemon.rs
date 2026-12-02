@@ -44,6 +44,9 @@ struct State {
     board_started: Option<Instant>,
 }
 
+/// When this daemon started, for `ping`.
+static STARTED: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+
 type Shared = Arc<(Mutex<State>, Condvar)>;
 
 /// How long a recording must stay stopped before an automatic session ends.
@@ -293,6 +296,7 @@ fn handle(shared: Shared, stream: Stream) {
         let reply = match req {
             Request::Ping => Reply {
                 version: Some(env!("CARGO_PKG_VERSION").into()),
+                started: Some(*STARTED.get_or_init(rh_core::now)),
                 stale: rh_core::paths::exe_replaced(),
                 ..Reply::ok()
             },
@@ -576,6 +580,7 @@ pub fn run() -> anyhow::Result<i32> {
         Err(e) => return Err(e),
     };
     listener.cleanup_on_signal();
+    STARTED.get_or_init(rh_core::now);
     let (cfg, cfg_error) = Config::load();
     if let Some(e) = &cfg_error {
         eprintln!("rh: {e}");
