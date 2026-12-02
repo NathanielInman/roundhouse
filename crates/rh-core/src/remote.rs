@@ -22,6 +22,18 @@ pub const PORT: u16 = 7461;
 const DEADLINE: Duration = Duration::from_secs(2);
 /// Asks missed in a row before a host counts as not answering.
 pub const MISSES: u32 = 2;
+/// Maximum reasons kept from a single peer, protecting history and bar sizes.
+pub const MAX_REASONS: usize = 20;
+/// Maximum length (in chars) of a peer reason's text.
+pub const MAX_TEXT: usize = 200;
+/// Maximum length (in chars) of a peer reason's key.
+pub const MAX_KEY: usize = 100;
+/// Maximum length (in chars) of a peer's reported hostname.
+pub const MAX_HOST: usize = 100;
+/// Seconds past which a peer's timestamp or frozen `now` counts as stale.
+pub const PEER_STALE: f64 = 30.0;
+/// Seconds before a configured `!sleeps` host that has never answered lights up.
+pub const NEVER_ANSWERED_GRACE: f64 = 120.0;
 
 /// What a remote reader gets: enough for a lamp, nothing about apps, ports
 /// or disks beyond the reasons' words.
@@ -197,18 +209,46 @@ impl Drop for Place {
     }
 }
 
-/// Reads a reply into a view.
-pub fn parse_reply(line: &str) -> Option<View> {
-    let v: serde_json::Value = serde_json::from_str(line).ok()?;
-    if v.get("ok")?.as_bool()? {
-        serde_json::from_value(v.get("view")?.clone()).ok()
-    } else {
-        None
+/// What asking a remote daemon came back with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AskResult {
+    Ok(View),
+    BadToken,
+    Starting,
+    Unreachable,
+}
+
+/// Reads a reply into its full status.
+pub fn parse_reply_status(line: &str) -> AskResult {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return AskResult::Unreachable;
+    };
+    if v.get("ok").and_then(|o| o.as_bool()) == Some(true) {
+        return match v
+            .get("view")
+            .and_then(|vw| serde_json::from_value::<View>(vw.clone()).ok())
+        {
+            Some(view) => AskResult::Ok(view),
+            None => AskResult::Unreachable,
+        };
+    }
+    match v.get("error").and_then(|e| e.as_str()) {
+        Some("bad token") => AskResult::BadToken,
+        Some("starting") => AskResult::Starting,
+        _ => AskResult::Unreachable,
     }
 }
 
-/// Asks one remote daemon for its lamp.
-pub fn ask(addr: &str, token: &str) -> Option<View> {
+/// Reads a reply into a view.
+pub fn parse_reply(line: &str) -> Option<View> {
+    match parse_reply_status(line) {
+        AskResult::Ok(v) => Some(v),
+        _ => None,
+    }
+}
+
+/// Asks one remote daemon for its lamp and returns its outcome.
+pub fn ask_status(addr: &str, token: &str) -> AskResult {
     let target = if addr.parse::<SocketAddr>().is_ok() {
         addr.to_string()
     } else if let Ok(ip) = addr.parse::<IpAddr>() {
@@ -218,13 +258,31 @@ pub fn ask(addr: &str, token: &str) -> Option<View> {
     } else {
         format!("{addr}:{PORT}")
     };
-    let sa = resolve(target)?;
-    let mut s = TcpStream::connect_timeout(&sa, DEADLINE).ok()?;
-    s.set_write_timeout(Some(DEADLINE)).ok()?;
+    let Some(sa) = resolve(target) else {
+        return AskResult::Unreachable;
+    };
+    let Ok(mut s) = TcpStream::connect_timeout(&sa, DEADLINE) else {
+        return AskResult::Unreachable;
+    };
+    if s.set_write_timeout(Some(DEADLINE)).is_err() {
+        return AskResult::Unreachable;
+    }
     let req = serde_json::json!({"cmd": "lamp", "token": token});
-    writeln!(s, "{req}").ok()?;
-    let line = read_line_by(&mut s, 1 << 20, Instant::now() + DEADLINE)?;
-    parse_reply(&line)
+    if writeln!(s, "{req}").is_err() {
+        return AskResult::Unreachable;
+    }
+    let Some(line) = read_line_by(&mut s, 1 << 20, Instant::now() + DEADLINE) else {
+        return AskResult::Unreachable;
+    };
+    parse_reply_status(&line)
+}
+
+/// Asks one remote daemon for its lamp.
+pub fn ask(addr: &str, token: &str) -> Option<View> {
+    match ask_status(addr, token) {
+        AskResult::Ok(v) => Some(v),
+        _ => None,
+    }
 }
 
 /// Resolves `host:port` on a thread of its own, since the system resolver has
@@ -240,54 +298,177 @@ fn resolve(target: String) -> Option<SocketAddr> {
     rx.recv_timeout(DEADLINE).ok()?
 }
 
+/// Asks every host at once, returning each host's outcome.
+pub fn ask_all_status(hosts: &[RemoteHostConfig]) -> Vec<AskResult> {
+    std::thread::scope(|s| {
+        let asks: Vec<_> = hosts
+            .iter()
+            .map(|h| s.spawn(|| ask_status(&h.addr, &h.token)))
+            .collect();
+        asks.into_iter()
+            .map(|t| t.join().unwrap_or(AskResult::Unreachable))
+            .collect()
+    })
+}
+
 /// Asks every host at once, each on its own thread, so one that is down does
 /// not delay the rest. Resolving, connecting and reading have a deadline
 /// each, so this returns within a few seconds.
 pub fn ask_all(hosts: &[RemoteHostConfig]) -> Vec<Option<View>> {
-    std::thread::scope(|s| {
-        let asks: Vec<_> = hosts
-            .iter()
-            .map(|h| s.spawn(|| ask(&h.addr, &h.token)))
-            .collect();
-        asks.into_iter().map(|t| t.join().ok().flatten()).collect()
-    })
+    ask_all_status(hosts)
+        .into_iter()
+        .map(|r| match r {
+            AskResult::Ok(v) => Some(v),
+            _ => None,
+        })
+        .collect()
+}
+
+fn sanitize_reasons(reasons: Vec<Reason>) -> Vec<Reason> {
+    let mut by_key: HashMap<String, Reason> = HashMap::new();
+    for r in reasons {
+        let text = crate::truncate_chars(&crate::printable(&r.text), MAX_TEXT);
+        let key = crate::truncate_chars(&crate::printable(&r.key), MAX_KEY);
+        if key.starts_with(crate::lamp::REMOTE_KEY) {
+            continue;
+        }
+        let tab = crate::truncate_chars(&crate::printable(&r.tab), 32);
+        let dedup_key = if key.is_empty() {
+            text.clone()
+        } else {
+            key.clone()
+        };
+        let sanitized = Reason {
+            level: r.level,
+            rank: r.rank,
+            text,
+            tab,
+            key,
+        };
+        match by_key.get(&dedup_key) {
+            Some(prev) if (prev.level, prev.rank) >= (sanitized.level, sanitized.rank) => {}
+            _ => {
+                by_key.insert(dedup_key, sanitized);
+            }
+        }
+    }
+    let mut out: Vec<Reason> = by_key.into_values().collect();
+    out.sort_by_key(|r| std::cmp::Reverse((r.level, r.rank)));
+    out.truncate(MAX_REASONS);
+    out
+}
+
+#[derive(Debug, Clone)]
+struct HostTrack {
+    first_seen: f64,
+    last_view_now: Option<f64>,
+    last_now_changed: f64,
+}
+
+/// Tracks per-host freshness (monotonic time since first ask and since the
+/// peer's `View.now` last advanced).
+#[derive(Debug, Default)]
+pub struct RemoteTracker {
+    hosts: HashMap<String, HostTrack>,
+}
+
+impl RemoteTracker {
+    pub fn fold_tracked(
+        &mut self,
+        prev: Option<&RemoteHost>,
+        host: &RemoteHostConfig,
+        res: AskResult,
+        wall_now: f64,
+        mono_now: f64,
+    ) -> RemoteHost {
+        let track = self
+            .hosts
+            .entry(host.name.clone())
+            .or_insert_with(|| HostTrack {
+                first_seen: mono_now,
+                last_view_now: None,
+                last_now_changed: mono_now,
+            });
+        let (name, addr) = (host.name.as_str(), host.addr.as_str());
+        match res {
+            AskResult::Ok(v) => {
+                if track.last_view_now != Some(v.now) {
+                    track.last_view_now = Some(v.now);
+                    track.last_now_changed = mono_now;
+                }
+                let bad_now =
+                    !v.now.is_finite() || v.now <= 0.0 || (wall_now - v.now > PEER_STALE);
+                let frozen = mono_now - track.last_now_changed >= PEER_STALE;
+                let stale = bad_now || frozen;
+                let lamp = own(&v.lamp);
+                let reasons = sanitize_reasons(lamp.reasons);
+                let level = reasons.first().map(|r| r.level).unwrap_or_default();
+                RemoteHost {
+                    name: name.into(),
+                    addr: addr.into(),
+                    online: true,
+                    misses: 0,
+                    sleeps: host.sleeps,
+                    ever: true,
+                    auth_failed: false,
+                    overdue: false,
+                    blind: v.lamp.blind,
+                    stale,
+                    hostname: crate::truncate_chars(&crate::printable(&v.host.name), MAX_HOST),
+                    level,
+                    reasons,
+                    session: v.session.is_some(),
+                }
+            }
+            AskResult::BadToken => {
+                let misses = prev.map_or(0, |p| p.misses) + 1;
+                RemoteHost {
+                    name: name.into(),
+                    addr: addr.into(),
+                    online: false,
+                    misses,
+                    sleeps: host.sleeps,
+                    auth_failed: true,
+                    overdue: false,
+                    ..prev.cloned().unwrap_or_default()
+                }
+            }
+            AskResult::Starting | AskResult::Unreachable => {
+                let misses = prev.map_or(0, |p| p.misses) + 1;
+                let base = prev.cloned().unwrap_or_default();
+                let overdue = !base.ever
+                    && !host.sleeps
+                    && mono_now - track.first_seen >= NEVER_ANSWERED_GRACE;
+                RemoteHost {
+                    name: name.into(),
+                    addr: addr.into(),
+                    // An upgrade or a lost packet is one miss, not an alarm.
+                    online: misses < MISSES && base.online,
+                    misses,
+                    sleeps: host.sleeps,
+                    auth_failed: false,
+                    overdue,
+                    ..base
+                }
+            }
+        }
+    }
+
+    pub fn prune(&mut self, hosts: &[RemoteHostConfig]) {
+        self.hosts
+            .retain(|name, _| hosts.iter().any(|h| h.name == *name));
+    }
 }
 
 /// Folds an answer (or its absence) into what the drawer shows for a host.
 pub fn fold(prev: Option<&RemoteHost>, host: &RemoteHostConfig, view: Option<View>) -> RemoteHost {
-    let (name, addr) = (host.name.as_str(), host.addr.as_str());
-    match view {
-        Some(v) => {
-            // A daemon from before 0.5 serves its watched machines' reasons
-            // too.
-            let lamp = own(&v.lamp);
-            RemoteHost {
-                name: name.into(),
-                addr: addr.into(),
-                online: true,
-                misses: 0,
-                sleeps: host.sleeps,
-                ever: true,
-                hostname: v.host.name,
-                level: lamp.level,
-                reasons: lamp.reasons,
-                session: v.session.is_some(),
-                ..Default::default()
-            }
-        }
-        None => {
-            let misses = prev.map_or(0, |p| p.misses) + 1;
-            RemoteHost {
-                name: name.into(),
-                addr: addr.into(),
-                // An upgrade or a lost packet is one miss, not an alarm.
-                online: misses < MISSES && prev.is_some_and(|p| p.online),
-                misses,
-                sleeps: host.sleeps,
-                ..prev.cloned().unwrap_or_default()
-            }
-        }
-    }
+    let mut tracker = RemoteTracker::default();
+    let wall = view.as_ref().map_or(0.0, |v| v.now);
+    let res = match view {
+        Some(v) => AskResult::Ok(v),
+        None => AskResult::Unreachable,
+    };
+    tracker.fold_tracked(prev, host, res, wall, 0.0)
 }
 
 #[cfg(test)]
@@ -510,5 +691,78 @@ mod tests {
         )
         .unwrap();
         assert_eq!((v.proto, v.lamp.level), (0, Level::Act));
+    }
+
+    #[test]
+    fn hostile_peer_reasons_are_capped_and_sanitized() {
+        let mut v = view();
+        v.host.name = "rime\x1b[31m\nevil".into();
+        v.lamp.reasons = (0..100)
+            .map(|i| Reason {
+                level: Level::HeadsUp,
+                rank: i,
+                text: format!("\x1b]0;PWN\x07{}\nforged", "x".repeat(300)),
+                tab: "storage".into(),
+                key: format!("k:{i}\x1b[0m:{}", "y".repeat(200)),
+            })
+            .collect();
+        let mut tr = RemoteTracker::default();
+        let h = tr.fold_tracked(None, &host("rime", "100.1.2.3"), AskResult::Ok(v), 1.0, 0.0);
+        assert_eq!(h.hostname, "rime evil");
+        assert_eq!(h.reasons.len(), MAX_REASONS);
+        assert_eq!(h.reasons[0].rank, 99);
+        assert_eq!(h.reasons[0].text.chars().count(), MAX_TEXT);
+        assert_eq!(h.reasons[0].key.chars().count(), MAX_KEY);
+        assert!(!h.reasons[0].text.contains('\x1b'));
+        assert!(!h.reasons[0].text.contains('\n'));
+    }
+
+    #[test]
+    fn stale_frozen_blind_bad_token_and_overdue_peers_are_tracked() {
+        let rime = host("rime", "100.1.2.3");
+        let mut tr = RemoteTracker::default();
+
+        // Bad token is distinguished from unreachable.
+        assert_eq!(
+            parse_reply_status(r#"{"ok":false,"error":"bad token"}"#),
+            AskResult::BadToken
+        );
+        let bad = tr.fold_tracked(None, &rime, AskResult::BadToken, 100.0, 0.0);
+        assert!(bad.auth_failed && !bad.online);
+
+        // Blind peer keeps blind flag.
+        let mut v = view();
+        v.now = 100.0;
+        v.lamp.blind = true;
+        let blind = tr.fold_tracked(None, &rime, AskResult::Ok(v), 105.0, 1.0);
+        assert!(blind.blind && !blind.stale && !blind.auth_failed);
+
+        // Peer with v.now from 1970 is stale.
+        let mut old_v = view();
+        old_v.now = 1.0;
+        let stale_old = tr.fold_tracked(None, &rime, AskResult::Ok(old_v), 1_700_000_000.0, 5.0);
+        assert!(stale_old.stale);
+
+        // Peer whose v.now freezes for 30 s becomes stale even when wall time matches.
+        let mut f_tr = RemoteTracker::default();
+        let mut fv = view();
+        fv.now = 500.0;
+        let ok1 = f_tr.fold_tracked(None, &rime, AskResult::Ok(fv.clone()), 500.0, 10.0);
+        assert!(!ok1.stale);
+        let ok2 = f_tr.fold_tracked(Some(&ok1), &rime, AskResult::Ok(fv), 510.0, 45.0);
+        assert!(ok2.stale);
+
+        // Unreachable !sleeps host becomes overdue after grace period.
+        let mut u_tr = RemoteTracker::default();
+        let u1 = u_tr.fold_tracked(None, &rime, AskResult::Unreachable, 100.0, 0.0);
+        assert!(!u1.overdue);
+        let u2 = u_tr.fold_tracked(
+            Some(&u1),
+            &rime,
+            AskResult::Unreachable,
+            230.0,
+            NEVER_ANSWERED_GRACE,
+        );
+        assert!(u2.overdue);
     }
 }

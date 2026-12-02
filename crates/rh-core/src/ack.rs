@@ -5,7 +5,7 @@
 //! never hide a new problem. One with a time limit (`rh ack KEY --for 7d`)
 //! outlives the condition clearing, for things that come and go.
 
-use crate::model::{Lamp, Level, Reason};
+use crate::model::{Lamp, Level, Reason, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
@@ -21,20 +21,69 @@ pub struct Ack {
     pub key: String,
     /// The level it was acknowledged at; a higher one lights the lamp again.
     pub level: Level,
+    /// Severity rank within `level`; a higher rank lights the lamp again.
+    #[serde(default)]
+    pub rank: u64,
     /// Unix seconds.
     pub at: f64,
     /// When it ends by itself, if it does.
     #[serde(default)]
     pub until: Option<f64>,
+    /// Monotonic deadline used within this daemon process so wall-clock steps
+    /// cannot expire timed acknowledgements early or hold them forever.
+    #[serde(skip)]
+    pub mono_until: Option<f64>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Acks {
     list: Vec<Ack>,
     /// Keys seen lit since the start, so a condition that is gone is told
     /// from one that has not been sampled yet.
     seen: HashSet<String>,
     started: Option<f64>,
+}
+
+/// Keys or key prefixes whose underlying source could not be read in this
+/// snapshot, so existing acknowledgements are kept instead of dropped.
+pub fn unreadable_prefixes(s: &Snapshot) -> Vec<String> {
+    let mut out = Vec::new();
+    for h in &s.remotes {
+        if !h.online || h.stale || h.blind {
+            out.push(format!("{}{}:", crate::lamp::REMOTE_KEY, h.name));
+        }
+    }
+    for d in &s.disks {
+        for fs in &d.filesystems {
+            if fs.stale {
+                let mount = fs.mounts.first().map(String::as_str).unwrap_or(&fs.source);
+                out.push(format!("fs:{mount}"));
+                out.push(format!("inodes:{mount}"));
+            }
+        }
+    }
+    if s.machine.health.units_system_stale {
+        out.push("unit:system:".into());
+    }
+    if s.machine.health.units_user_stale {
+        out.push("unit:user:".into());
+    }
+    if s.disks.is_empty() {
+        for p in ["fs:", "inodes:", "ro:", "drive:"] {
+            out.push(p.into());
+        }
+    }
+    out
+}
+
+fn is_unreadable(key: &str, unreadable: &[String]) -> bool {
+    unreadable.iter().any(|p| {
+        if p.ends_with(':') {
+            key.starts_with(p)
+        } else {
+            key == p
+        }
+    })
 }
 
 impl Acks {
@@ -49,30 +98,30 @@ impl Acks {
         }
     }
 
-    pub fn save(&self, path: &Path) {
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if self.list.is_empty() {
-            let _ = std::fs::remove_file(path);
-            return;
+            return match std::fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e),
+            };
         }
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        // Written beside and renamed over, so a crash leaves the old file.
-        let tmp = path.with_extension("json.new");
-        if std::fs::write(&tmp, serde_json::to_string(&self.list).unwrap_or_default()).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        let json = serde_json::to_string(&self.list).map_err(std::io::Error::other)?;
+        crate::paths::write_private(path, json.as_bytes())
     }
 
-    /// Acknowledges a reason that is lit, for `secs` or until it clears.
-    pub fn add(&mut self, reason: &Reason, now: f64, secs: Option<f64>) {
+    /// Acknowledges a reason that is lit, for `secs` or until it clears or
+    /// gets worse.
+    pub fn add(&mut self, reason: &Reason, wall: f64, mono: f64, secs: Option<f64>) {
         self.remove(&reason.key);
         self.seen.insert(reason.key.clone());
         self.list.push(Ack {
             key: reason.key.clone(),
             level: reason.level,
-            at: now,
-            until: secs.map(|s| now + s),
+            rank: reason.rank,
+            at: wall,
+            until: secs.map(|s| wall + s),
+            mono_until: secs.map(|s| mono + s),
         });
     }
 
@@ -85,22 +134,39 @@ impl Acks {
 
     /// Ends what is over and moves the rest's reasons from `reasons` to
     /// `acked`. True when an acknowledgement ended.
-    pub fn apply(&mut self, lamp: &mut Lamp, now: f64) -> bool {
-        let started = *self.started.get_or_insert(now);
+    pub fn apply(
+        &mut self,
+        lamp: &mut Lamp,
+        wall: f64,
+        mono: f64,
+        unreadable: &[String],
+    ) -> bool {
+        let started = *self.started.get_or_insert(mono);
         let mut lit = std::mem::take(&mut lamp.reasons);
         lit.append(&mut lamp.acked);
         let n = self.list.len();
         let seen = &mut self.seen;
+        for a in &mut self.list {
+            if a.mono_until.is_none() {
+                if let Some(u) = a.until {
+                    a.mono_until = Some(mono + (u - wall));
+                }
+            }
+        }
         self.list.retain(|a| {
-            if a.until.is_some_and(|t| now >= t) {
+            if a.mono_until.is_some_and(|t| mono >= t) {
                 return false;
             }
             match lit.iter().find(|r| r.key == a.key) {
                 Some(r) => {
                     seen.insert(a.key.clone());
-                    r.level <= a.level
+                    (r.level, r.rank) <= (a.level, a.rank)
                 }
-                None => a.until.is_some() || (!seen.contains(&a.key) && now - started < SETTLE),
+                None => {
+                    a.until.is_some()
+                        || is_unreadable(&a.key, unreadable)
+                        || (!seen.contains(&a.key) && mono - started < SETTLE)
+                }
             }
         });
         seen.retain(|k| self.list.iter().any(|a| a.key == *k));
@@ -145,17 +211,17 @@ mod tests {
     fn an_acknowledged_reason_stops_lighting_the_lamp() {
         let mut a = Acks::default();
         let mut l = lamp(&[DISK, ("cpu.temp", Level::HeadsUp)]);
-        a.add(&l.reasons[0], 0.0, None);
-        a.apply(&mut l, 0.0);
+        a.add(&l.reasons[0], 0.0, 0.0, None);
+        a.apply(&mut l, 0.0, 0.0, &[]);
         assert_eq!(l.reasons.len(), 1);
         assert_eq!(l.reasons[0].key, "cpu.temp");
         assert_eq!(l.acked[0].key, "fs:/data");
         let mut l = lamp(&[DISK]);
-        a.apply(&mut l, 5.0);
+        a.apply(&mut l, 5.0, 5.0, &[]);
         assert_eq!(l.level, Level::Calm);
         // Taking it back lights it again.
         assert!(a.remove("fs:/data"));
-        a.apply(&mut l, 6.0);
+        a.apply(&mut l, 6.0, 6.0, &[]);
         assert_eq!(l.level, Level::HeadsUp);
         assert!(l.acked.is_empty());
     }
@@ -163,57 +229,116 @@ mod tests {
     #[test]
     fn it_ends_when_the_condition_gets_worse() {
         let mut a = Acks::default();
-        a.add(&lamp(&[DISK]).reasons[0], 0.0, Some(1e6));
+        a.add(&lamp(&[DISK]).reasons[0], 0.0, 0.0, Some(1e6));
         let mut l = lamp(&[("fs:/data", Level::Act)]);
-        assert!(a.apply(&mut l, 5.0));
+        assert!(a.apply(&mut l, 5.0, 5.0, &[]));
         assert_eq!(l.level, Level::Act);
         // And stays ended when it is back where it was.
         let mut l = lamp(&[DISK]);
-        a.apply(&mut l, 10.0);
+        a.apply(&mut l, 10.0, 10.0, &[]);
         assert_eq!(l.level, Level::HeadsUp);
+    }
+
+    #[test]
+    fn it_ends_when_rank_rises_within_the_same_level() {
+        let mut a = Acks::default();
+        let mut l1 = lamp(&[("array:md0", Level::Act)]);
+        l1.reasons[0].rank = 1;
+        a.add(&l1.reasons[0], 0.0, 0.0, None);
+        a.apply(&mut l1, 0.0, 0.0, &[]);
+        assert_eq!(l1.level, Level::Calm);
+
+        // Second disk missing: same Level::Act, higher rank -> relights.
+        let mut l2 = lamp(&[("array:md0", Level::Act)]);
+        l2.reasons[0].rank = 2;
+        assert!(a.apply(&mut l2, 5.0, 5.0, &[]));
+        assert_eq!(l2.level, Level::Act);
+        assert_eq!(l2.reasons.len(), 1);
     }
 
     #[test]
     fn it_ends_when_the_condition_clears() {
         let mut a = Acks::default();
-        a.add(&lamp(&[DISK]).reasons[0], 0.0, None);
-        assert!(a.apply(&mut lamp(&[]), 5.0));
+        a.add(&lamp(&[DISK]).reasons[0], 0.0, 0.0, None);
+        assert!(a.apply(&mut lamp(&[]), 5.0, 5.0, &[]));
         let mut l = lamp(&[DISK]);
-        a.apply(&mut l, 10.0);
+        a.apply(&mut l, 10.0, 10.0, &[]);
         assert_eq!(l.level, Level::HeadsUp);
+    }
+
+    #[test]
+    fn unreadable_source_keeps_acknowledgement_past_settle() {
+        let mut a = Acks::default();
+        let remote = ("remote:rime:fs:/mnt/tank", Level::Act);
+        let l0 = lamp(&[remote, ("fs:/data", Level::HeadsUp)]);
+        a.add(&l0.reasons[0], 0.0, 0.0, None);
+        a.add(&l0.reasons[1], 0.0, 0.0, None);
+        a.apply(&mut l0.clone(), 0.0, 0.0, &[]);
+
+        // Remote goes asleep (`remote:rime:` unreadable) and `/` goes stale (`fs:/`).
+        // Neither drops `remote:rime:fs:/mnt/tank`, while `fs:/data` clears!
+        let mut snap = Snapshot::default();
+        snap.remotes.push(crate::model::RemoteHost {
+            name: "rime".into(),
+            online: false,
+            sleeps: true,
+            ..Default::default()
+        });
+        snap.disks.push(crate::model::Disk {
+            name: "sda".into(),
+            filesystems: vec![crate::model::Filesystem {
+                mounts: vec!["/".into()],
+                stale: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let prefixes = unreadable_prefixes(&snap);
+        assert!(a.apply(&mut lamp(&[]), 5.0, 5.0, &prefixes));
+        // Only `fs:/data` cleared; `remote:rime:fs:/mnt/tank` stays acked past SETTLE.
+        assert!(!a.apply(&mut lamp(&[]), 1000.0, 1000.0, &prefixes));
+        let mut back = lamp(&[remote]);
+        a.apply(&mut back, 1005.0, 1005.0, &[]);
+        assert_eq!(back.level, Level::Calm);
+        assert_eq!(back.acked.len(), 1);
     }
 
     #[test]
     fn one_with_a_time_limit_outlives_the_condition() {
         let mut a = Acks::default();
-        a.add(&lamp(&[DISK]).reasons[0], 0.0, Some(3600.0));
-        assert!(!a.apply(&mut lamp(&[]), 5.0));
+        a.add(&lamp(&[DISK]).reasons[0], 1000.0, 0.0, Some(3600.0));
+        assert!(!a.apply(&mut lamp(&[]), 1005.0, 5.0, &[]));
         let mut l = lamp(&[DISK]);
-        a.apply(&mut l, 3599.0);
+        // Wall clock jumps forward past 4600 while monotonic is still 3599 -> still acked.
+        a.apply(&mut l, 9999.0, 3599.0, &[]);
         assert_eq!(l.level, Level::Calm);
-        assert!(a.apply(&mut lamp(&[DISK]), 3600.0));
+        assert!(a.apply(&mut lamp(&[DISK]), 9999.0, 3600.0, &[]));
     }
 
     #[test]
-    fn it_survives_a_restart() {
+    fn it_survives_a_restart_and_reports_save_errors() {
         let dir = std::env::temp_dir().join(format!("rh-acks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("acks.json");
         let mut a = Acks::default();
-        a.add(&lamp(&[DISK]).reasons[0], 0.0, None);
-        a.save(&path);
+        a.add(&lamp(&[DISK]).reasons[0], 0.0, 0.0, None);
+        a.save(&path).unwrap();
         // The share takes a while to be sampled; the acknowledgement waits.
         let mut b = Acks::load(&path);
-        assert!(!b.apply(&mut lamp(&[]), 100.0));
+        assert!(!b.apply(&mut lamp(&[]), 100.0, 100.0, &[]));
         let mut l = lamp(&[DISK]);
-        b.apply(&mut l, 160.0);
+        b.apply(&mut l, 160.0, 160.0, &[]);
         assert_eq!(l.level, Level::Calm);
         // One whose condition cleared meanwhile does not wait forever.
         let mut c = Acks::load(&path);
-        c.apply(&mut lamp(&[]), 100.0);
-        assert!(c.apply(&mut lamp(&[]), 100.0 + SETTLE));
-        c.save(&path);
+        c.apply(&mut lamp(&[]), 100.0, 100.0, &[]);
+        assert!(c.apply(&mut lamp(&[]), 100.0 + SETTLE, 100.0 + SETTLE, &[]));
+        c.save(&path).unwrap();
         assert!(!path.exists());
+
+        // Replacing acks.json with a directory makes save fail cleanly.
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(a.save(&path).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

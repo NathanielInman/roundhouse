@@ -68,15 +68,37 @@ struct Rules<'a> {
     prev: &'a dyn Fn(&str) -> Level,
 }
 
+fn fullness_rank(pct: f32, free_zero: bool) -> u64 {
+    if free_zero || pct >= 99.5 {
+        4
+    } else if pct >= 98.0 {
+        3
+    } else if pct >= 95.0 {
+        2
+    } else if pct >= 90.0 {
+        1
+    } else {
+        0
+    }
+}
+
 impl Rules<'_> {
-    fn push(&mut self, key: String, level: Level, tab: &str, text: String, kind: Kind) {
+    fn push(
+        &mut self,
+        key: String,
+        level: Level,
+        rank: u64,
+        tab: &str,
+        text: String,
+        kind: Kind,
+    ) {
         if level == Level::Calm {
             return;
         }
         self.out.push(Raw {
             reason: Reason {
                 level,
-                rank: 0,
+                rank,
                 text,
                 tab: tab.into(),
                 key,
@@ -89,8 +111,9 @@ impl Rules<'_> {
     /// the number means something.
     fn hot(&mut self, key: String, tab: &str, name: &str, temp: f32, limit: TempLimit) {
         let level = classify(temp, limit.warn, limit.act, (self.prev)(&key), TEMP_MARGIN);
+        let rank = ((temp - limit.act).max(0.0) / 5.0) as u64;
         let text = format!("{name} is at {temp:.0}°C (limit {:.0}°C)", limit.act);
-        self.push(key, level, tab, text, Kind::Temp);
+        self.push(key, level, rank, tab, text, Kind::Temp);
     }
 }
 
@@ -122,12 +145,23 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
                 r.push(
                     format!("ro:{mount}"),
                     Level::Act,
+                    0,
                     "storage",
                     format!("{mount} turned read-only: an error stopped the kernel writing to it"),
                     Kind::Steady,
                 );
             }
-            if fs.stale || fs.readonly || fs.total == 0 {
+            if disk.kind == DiskKind::Local && fs.stale {
+                r.push(
+                    format!("fs.stale:{mount}"),
+                    Level::HeadsUp,
+                    0,
+                    "storage",
+                    format!("{mount} is {}", fs.stale_text()),
+                    Kind::Steady,
+                );
+            }
+            if (disk.kind != DiskKind::Local && fs.stale) || fs.readonly || fs.total == 0 {
                 continue;
             }
             if let Some(pct) = fs.inodes_pct() {
@@ -136,6 +170,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
                 r.push(
                     key,
                     level,
+                    fullness_rank(pct, fs.inodes_free == 0),
                     "storage",
                     format!("{mount} has used {pct:.0}% of its inodes (files it can hold)"),
                     Kind::Steady,
@@ -147,12 +182,14 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             let mut level = classify(pct, t.disk_warn, t.disk_act, was, DISK_MARGIN);
             let free = fs.avail as f32 / (1u64 << 30) as f32;
             let margin = if was > Level::Calm { AMPLE_MARGIN } else { 0.0 };
-            if level == Level::HeadsUp && free >= t.disk_ample_gb + margin {
+            if t.disk_ample_gb > 0.0 && level == Level::HeadsUp && free >= t.disk_ample_gb + margin
+            {
                 level = Level::Calm;
             }
             r.push(
                 key,
                 level,
+                fullness_rank(pct, fs.avail == 0),
                 "storage",
                 format!("{mount} is {pct:.0}% full"),
                 Kind::Steady,
@@ -174,6 +211,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         r.push(
             a.key.clone(),
             a.level,
+            a.rank,
             "storage",
             a.text.clone(),
             Kind::Steady,
@@ -185,6 +223,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         r.push(
             "mem.oom".into(),
             Level::HeadsUp,
+            m.health.oom_total.max(n),
             "machine",
             format!("the kernel killed {n} {what} for memory in the last 10 minutes"),
             Kind::Steady,
@@ -199,6 +238,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         r.push(
             format!("unit:{whose}:{}", u.name),
             Level::HeadsUp,
+            0,
             "machine",
             format!("{word}{} failed", u.name),
             Kind::Steady,
@@ -223,15 +263,17 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         r.push(
             "cpu.throttle".into(),
             Level::Act,
+            0,
             "machine",
             "CPU is slowing itself down for heat".into(),
             Kind::Steady,
         );
     }
     for g in &m.gpus {
+        let gid = g.key_id();
         if let Some(temp) = g.temp {
             r.hot(
-                format!("gpu:{}", g.name),
+                format!("gpu:{gid}"),
                 "machine",
                 &g.name,
                 temp,
@@ -240,8 +282,9 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         }
         if g.throttling {
             r.push(
-                format!("gpu.throttle:{}", g.name),
+                format!("gpu.throttle:{gid}"),
                 Level::Act,
+                0,
                 "machine",
                 format!("{} is slowing itself down for heat", g.name),
                 Kind::Steady,
@@ -260,9 +303,19 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             prev(&key),
             FREE_MARGIN,
         );
+        let rank = if free < 1.0 {
+            3
+        } else if free < 2.0 {
+            2
+        } else if free < 3.0 {
+            1
+        } else {
+            0
+        };
         r.push(
             key,
             level,
+            rank,
             "machine",
             format!("only {free:.0}% of memory is free"),
             Kind::Steady,
@@ -282,6 +335,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             r.push(
                 key,
                 Level::Act,
+                (p.full10 / 25.0) as u64,
                 "machine",
                 format!(
                     "everything is stalling on memory ({:.0}% of the last 10 s)",
@@ -300,6 +354,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             r.push(
                 key,
                 level,
+                0,
                 "machine",
                 format!(
                     "tasks are waiting on memory ({:.0}% of the last minute)",
@@ -319,6 +374,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
                 r.push(
                     format!("link.speed:{}", l.name),
                     Level::HeadsUp,
+                    best.saturating_sub(s) as u64,
                     "network",
                     format!(
                         "{} linked at {} (it had {}): check the cable",
@@ -334,6 +390,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             r.push(
                 format!("link.errors:{}", l.name),
                 Level::HeadsUp,
+                0,
                 "network",
                 format!(
                     "{} saw {} bad frames in the last minute",
@@ -346,6 +403,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             r.push(
                 format!("link.flaps:{}", l.name),
                 Level::HeadsUp,
+                0,
                 "network",
                 format!(
                     "{} dropped its link {} times in the last minute",
@@ -363,6 +421,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         r.push(
             "net.route".into(),
             Level::HeadsUp,
+            0,
             "network",
             "no default route: nothing can leave this machine".into(),
             Kind::Steady,
@@ -371,6 +430,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         r.push(
             "net.gateway".into(),
             Level::HeadsUp,
+            0,
             "network",
             format!("the router ({}) is not answering", g.target),
             Kind::Steady,
@@ -391,6 +451,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         r.push(
             "net.internet".into(),
             Level::HeadsUp,
+            0,
             "network",
             text,
             Kind::Steady,
@@ -399,6 +460,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         r.push(
             "net.dns".into(),
             Level::HeadsUp,
+            0,
             "network",
             format!("the internet answers but DNS cannot find {}", d.target),
             Kind::Steady,
@@ -412,6 +474,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         r.push(
             "net.tailscale".into(),
             Level::HeadsUp,
+            0,
             "network",
             "Tailscale needs you to log in again".into(),
             Kind::Steady,
@@ -419,24 +482,56 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
     }
 
     // Other machines: their lamp lights this one, under their name. A host
-    // that answered before and stopped is a heads-up of its own.
+    // that answered before and stopped, or rejected our token, or never
+    // answered past the grace period, is a heads-up of its own.
     for h in &s.remotes {
-        if h.online {
+        if h.auth_failed {
+            r.push(
+                format!("{REMOTE_KEY}{}:auth", h.name),
+                Level::HeadsUp,
+                0,
+                "network",
+                format!("{} rejected our token", h.name),
+                Kind::Steady,
+            );
+        } else if h.online {
+            if h.blind {
+                r.push(
+                    format!("{REMOTE_KEY}{}:blind", h.name),
+                    Level::HeadsUp,
+                    0,
+                    "network",
+                    format!("{} cannot read its own sensors", h.name),
+                    Kind::Steady,
+                );
+            }
+            if h.stale {
+                r.push(
+                    format!("{REMOTE_KEY}{}:stale", h.name),
+                    Level::HeadsUp,
+                    0,
+                    "network",
+                    format!("{} stopped updating its lamp", h.name),
+                    Kind::Steady,
+                );
+            }
             for x in &h.reasons {
                 // A daemon from before keys still says which by its words.
                 let key = if x.key.is_empty() { &x.text } else { &x.key };
                 r.push(
                     format!("{REMOTE_KEY}{}:{key}", h.name),
                     x.level,
+                    x.rank,
                     "network",
                     format!("{}: {}", h.name, x.text),
                     Kind::Steady,
                 );
             }
-        } else if h.ever && !h.sleeps {
+        } else if (h.ever || h.overdue) && !h.sleeps {
             r.push(
                 format!("{REMOTE_KEY}{}", h.name),
                 Level::HeadsUp,
+                0,
                 "network",
                 format!("{} is not answering", h.name),
                 Kind::Steady,
@@ -460,6 +555,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             r.push(
                 "fans.loud".into(),
                 Level::HeadsUp,
+                0,
                 "machine",
                 format!("fans are loud: {}", loud.join(", ")),
                 Kind::Temp,
@@ -477,6 +573,7 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
                 r.push(
                     "audio.xruns".into(),
                     Level::HeadsUp,
+                    0,
                     "machine",
                     format!("{n} audio {what} in the last minute"),
                     Kind::Steady,
@@ -485,6 +582,25 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
         }
     }
     r.out
+}
+
+/// Deduplicates reasons that share a key, keeping the highest `(level, rank)`
+/// while preserving rule order.
+fn merge_raws(raws: Vec<Raw>) -> Vec<Raw> {
+    let mut out: Vec<Raw> = Vec::with_capacity(raws.len());
+    let mut index: HashMap<String, usize> = HashMap::with_capacity(raws.len());
+    for r in raws {
+        if let Some(&i) = index.get(&r.reason.key) {
+            let prev = &out[i].reason;
+            if (r.reason.level, r.reason.rank) > (prev.level, prev.rank) {
+                out[i] = r;
+            }
+        } else {
+            index.insert(r.reason.key.clone(), out.len());
+            out.push(r);
+        }
+    }
+    out
 }
 
 fn lamp_of(s: &Snapshot, mut reasons: Vec<Reason>) -> Lamp {
@@ -515,12 +631,15 @@ fn unwatched(s: &Snapshot) -> (Vec<String>, bool) {
                 .any(|d| d.kind == DiskKind::Local && d.filesystems.iter().any(|f| f.total > 0)),
         ),
     ];
-    let missing: Vec<String> = has
+    let mut missing: Vec<String> = has
         .iter()
         .filter(|(_, ok)| !ok)
         .map(|(n, _)| n.to_string())
         .collect();
     let blind = missing.len() == has.len();
+    if m.health.units_unwatched {
+        missing.push("units".to_string());
+    }
     (missing, blind)
 }
 
@@ -529,7 +648,7 @@ fn unwatched(s: &Snapshot) -> (Vec<String>, bool) {
 pub fn evaluate(s: &Snapshot, t: &LampConfig) -> Lamp {
     lamp_of(
         s,
-        rules(s, t, &|_| Level::Calm)
+        merge_raws(rules(s, t, &|_| Level::Calm))
             .into_iter()
             .map(|r| r.reason)
             .collect(),
@@ -571,16 +690,21 @@ impl LampState {
         LampState::default()
     }
 
-    /// The lamp for this snapshot, taken at `s.now` (Unix seconds).
+    /// The lamp for this snapshot, evaluated using `s.now` as the clock.
     pub fn update(&mut self, s: &Snapshot, t: &LampConfig) -> Lamp {
-        let now = s.now;
+        self.update_at(s, t, s.now)
+    }
+
+    /// The lamp for this snapshot, evaluated against monotonic seconds `now`
+    /// so wall-clock steps do not freeze release or skip attack/sustain.
+    pub fn update_at(&mut self, s: &Snapshot, t: &LampConfig, now: f64) -> Lamp {
         let raws = {
             let tracks = &self.tracks;
             rules(s, t, &|k| {
                 tracks.get(k).map(|tr| tr.raw).unwrap_or_default()
             })
         };
-        let mut seen: HashMap<String, Raw> = raws
+        let mut seen: HashMap<String, Raw> = merge_raws(raws)
             .into_iter()
             .map(|r| (r.reason.key.clone(), r))
             .collect();
@@ -1149,5 +1273,138 @@ pub(crate) mod tests {
         assert_eq!(lamp.reasons[0].text, "rime is not answering");
         s.remotes[0].sleeps = true;
         assert_eq!(evaluate(&s, &LampConfig::default()).level, Level::Calm);
+    }
+
+    #[test]
+    fn disk_ample_zero_disables_exemption_and_stale_local_disk_stays_lit() {
+        let mut s = Snapshot::default();
+        let mut small = fs("/small", 90_000_000, 10_000_000);
+        small.stale = false;
+        s.disks.push(Disk {
+            name: "sda".into(),
+            filesystems: vec![small],
+            ..Default::default()
+        });
+        let mut t = LampConfig::default();
+        t.disk_ample_gb = 0.0;
+        let lamp = evaluate(&s, &t);
+        assert_eq!(lamp.level, Level::HeadsUp);
+        assert_eq!(lamp.reasons[0].key, "fs:/small");
+
+        // Stale local disk with prior full size keeps Act AND raises fs.stale HeadsUp.
+        let mut full_stale = fs("/full", 100, 0);
+        full_stale.stale = true;
+        full_stale.error = Some("Input/output error".into());
+        s.disks[0].filesystems = vec![full_stale];
+        let lamp = evaluate(&s, &LampConfig::default());
+        assert_eq!(lamp.level, Level::Act);
+        assert!(lamp.reasons.iter().any(|r| r.key == "fs:/full" && r.level == Level::Act));
+        assert!(lamp
+            .reasons
+            .iter()
+            .any(|r| r.key == "fs.stale:/full" && r.level == Level::HeadsUp));
+    }
+
+    #[test]
+    fn duplicate_keys_keep_highest_severity_and_gpus_keep_distinct_keys() {
+        let mut s = Snapshot::default();
+        s.machine.gpus.push(crate::model::Gpu {
+            id: "0000:01:00.0".into(),
+            name: "RTX 3090".into(),
+            temp: Some(85.0),
+            ..Default::default()
+        });
+        s.machine.gpus.push(crate::model::Gpu {
+            id: "0000:02:00.0".into(),
+            name: "RTX 3090".into(),
+            temp: Some(95.0),
+            ..Default::default()
+        });
+        let lamp = evaluate(&s, &LampConfig::default());
+        assert_eq!(lamp.level, Level::Act);
+        assert_eq!(lamp.reasons.len(), 2);
+
+        // Two remotes sharing the same key keep the worse level/rank.
+        let mut r1 = crate::model::RemoteHost {
+            name: "dup".into(),
+            online: true,
+            ever: true,
+            level: Level::Act,
+            reasons: vec![Reason {
+                level: Level::Act,
+                rank: 2,
+                text: "/ is 99% full".into(),
+                tab: "storage".into(),
+                key: "fs:/".into(),
+            }],
+            ..Default::default()
+        };
+        let r2 = crate::model::RemoteHost {
+            level: Level::HeadsUp,
+            reasons: vec![Reason {
+                level: Level::HeadsUp,
+                rank: 0,
+                text: "/ is 86% full".into(),
+                tab: "storage".into(),
+                key: "fs:/".into(),
+            }],
+            ..r1.clone()
+        };
+        r1.reasons.extend(r2.reasons.clone());
+        let mut s2 = Snapshot::default();
+        s2.remotes = vec![r1, r2];
+        let lamp2 = evaluate(&s2, &LampConfig::default());
+        let fs_reason = lamp2
+            .reasons
+            .iter()
+            .find(|r| r.key == "remote:dup:fs:/")
+            .unwrap();
+        assert_eq!(fs_reason.level, Level::Act);
+        assert_eq!(fs_reason.rank, 2);
+    }
+
+    #[test]
+    fn monotonic_envelope_ignores_wall_clock_step_backwards() {
+        let t = LampConfig::default();
+        let mut l = LampState::new();
+        l.update_at(&at(1000.0, 88.0), &t, 0.0);
+        assert_eq!(l.update_at(&at(1010.0, 88.0), &t, 10.0).level, Level::HeadsUp);
+        // Condition clears and wall clock jumps back 1 hour, while monotonic advances.
+        assert_eq!(l.update_at(&at(0.0, 60.0), &t, 15.0).level, Level::HeadsUp);
+        assert_eq!(l.update_at(&at(35.0, 60.0), &t, 45.0).level, Level::Calm);
+    }
+
+    #[test]
+    fn remote_auth_blind_stale_overdue_and_units_unwatched() {
+        let mut s = Snapshot::default();
+        s.machine.memory.total = 100;
+        s.machine.health.units_unwatched = true;
+        s.remotes = vec![
+            crate::model::RemoteHost {
+                name: "a".into(),
+                auth_failed: true,
+                ..Default::default()
+            },
+            crate::model::RemoteHost {
+                name: "b".into(),
+                online: true,
+                blind: true,
+                stale: true,
+                ..Default::default()
+            },
+            crate::model::RemoteHost {
+                name: "c".into(),
+                overdue: true,
+                ..Default::default()
+            },
+        ];
+        let lamp = evaluate(&s, &LampConfig::default());
+        assert!(!lamp.blind);
+        assert!(lamp.unwatched.contains(&"units".to_string()));
+        let keys: Vec<&str> = lamp.reasons.iter().map(|r| r.key.as_str()).collect();
+        assert!(keys.contains(&"remote:a:auth"));
+        assert!(keys.contains(&"remote:b:blind"));
+        assert!(keys.contains(&"remote:b:stale"));
+        assert!(keys.contains(&"remote:c"));
     }
 }

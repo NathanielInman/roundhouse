@@ -7,7 +7,7 @@
 //! the one before) and a new file starts. A line is a few hundred bytes, so
 //! that is thousands of changes.
 
-use crate::model::{Level, Snapshot};
+use crate::model::{Level, Reason, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,8 @@ pub struct Entry {
     pub t: f64,
     pub level: Level,
     pub reasons: Vec<EntryReason>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acked: Vec<EntryReason>,
     #[serde(default)]
     pub session: bool,
 }
@@ -49,6 +51,55 @@ pub struct Recorder {
     path: Option<PathBuf>,
 }
 
+fn reasons_sig(list: &[Reason]) -> String {
+    list.iter()
+        .map(|r| format!("{}={}", r.key, r.level.as_str()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn entry_reasons_sig(list: &[EntryReason]) -> String {
+    list.iter()
+        .map(|r| format!("{}={}", r.key, r.level.as_str()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn snap_sig(s: &Snapshot) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        s.lamp.level.as_str(),
+        reasons_sig(&s.lamp.reasons),
+        reasons_sig(&s.lamp.acked),
+        s.session.is_some()
+    )
+}
+
+fn entry_sig(e: &Entry) -> String {
+    format!(
+        "{}|{}|{}|{}",
+        e.level.as_str(),
+        entry_reasons_sig(&e.reasons),
+        entry_reasons_sig(&e.acked),
+        e.session
+    )
+}
+
+fn last_entry(path: &Path) -> Option<Entry> {
+    for p in [path.to_path_buf(), rotated(path)] {
+        if let Ok(t) = std::fs::read_to_string(&p) {
+            if let Some(e) = t
+                .lines()
+                .rev()
+                .find_map(|l| serde_json::from_str::<Entry>(l).ok())
+            {
+                return Some(e);
+            }
+        }
+    }
+    None
+}
+
 impl Recorder {
     pub fn new() -> Recorder {
         Recorder::default()
@@ -63,58 +114,53 @@ impl Recorder {
     }
 
     pub fn record(&mut self, s: &Snapshot) {
-        let sig = format!(
-            "{}|{}|{}",
-            s.lamp.level.as_str(),
-            s.lamp
-                .reasons
-                .iter()
-                .map(|r| format!("{}={}", r.key, r.level.as_str()))
-                .collect::<Vec<_>>()
-                .join(","),
-            s.session.is_some()
-        );
+        let sig = snap_sig(s);
         if self.last.as_deref() == Some(sig.as_str()) {
             return;
         }
-        // The first sample after a start is recorded only if it is not calm:
-        // a restart is not an event.
+        let path = self.path.clone().unwrap_or_else(file);
+        // The first sample after a start is skipped only when it matches the
+        // last entry on disk, or when both disk and now are plain calm.
         let first = self.last.is_none();
-        self.last = Some(sig);
-        if first && s.lamp.level == Level::Calm && s.session.is_none() {
-            return;
+        self.last = Some(sig.clone());
+        if first {
+            let prev = last_entry(&path);
+            if prev.as_ref().is_some_and(|p| entry_sig(p) == sig) {
+                return;
+            }
+            let now_plain =
+                s.lamp.level == Level::Calm && s.lamp.acked.is_empty() && s.session.is_none();
+            let prev_plain = prev.as_ref().is_none_or(|p| {
+                p.level == Level::Calm && p.acked.is_empty() && !p.session
+            });
+            if now_plain && prev_plain {
+                return;
+            }
         }
+        let to_entry = |r: &Reason| EntryReason {
+            key: r.key.clone(),
+            level: r.level,
+            text: r.text.clone(),
+        };
         let e = Entry {
             t: s.now,
             level: s.lamp.level,
-            reasons: s
-                .lamp
-                .reasons
-                .iter()
-                .map(|r| EntryReason {
-                    key: r.key.clone(),
-                    level: r.level,
-                    text: r.text.clone(),
-                })
-                .collect(),
+            reasons: s.lamp.reasons.iter().map(to_entry).collect(),
+            acked: s.lamp.acked.iter().map(to_entry).collect(),
             session: s.session.is_some(),
         };
-        let path = self.path.clone().unwrap_or_else(file);
         let _ = append(&path, &e);
     }
 }
 
 fn append(path: &Path, e: &Entry) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        crate::paths::ensure_state_dir(dir)?;
     }
     if std::fs::metadata(path).is_ok_and(|m| m.len() > CAP) {
         std::fs::rename(path, rotated(path))?;
     }
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
+    let mut f = crate::paths::open_private_append(path)?;
     let mut line = serde_json::to_string(e).map_err(std::io::Error::other)?;
     line.push('\n');
     f.write_all(line.as_bytes())
@@ -193,6 +239,44 @@ mod tests {
         ));
         assert!(rotated(&path).exists());
         assert_eq!(read(&path, 0.0).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn records_recovery_after_restart_and_acked_transitions() {
+        let dir = std::env::temp_dir().join(format!("rh-history-rec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("history.jsonl");
+        let mut r1 = Recorder::at(path.clone());
+        r1.record(&snap(1.0, Level::HeadsUp, "CPU is at 87°C (limit 95°C)"));
+
+        // Acknowledging the reason logs a distinct entry rather than plain calm.
+        let mut acked = snap(2.0, Level::Calm, "");
+        acked.lamp.acked.push(Reason {
+            level: Level::HeadsUp,
+            text: "CPU is at 87°C (limit 95°C)".into(),
+            tab: "machine".into(),
+            key: "cpu.temp".into(),
+            ..Default::default()
+        });
+        r1.record(&acked);
+        let all = read(&path, 0.0);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].acked.len(), 1);
+
+        // Restarting when now calm records the recovery instead of leaving the
+        // prior non-calm entry open forever.
+        let mut r2 = Recorder::at(path.clone());
+        r2.record(&snap(10.0, Level::Calm, ""));
+        let all = read(&path, 0.0);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[2].level, Level::Calm);
+        assert!(all[2].acked.is_empty());
+
+        // Restarting again while still plain calm adds nothing.
+        let mut r3 = Recorder::at(path.clone());
+        r3.record(&snap(20.0, Level::Calm, ""));
+        assert_eq!(read(&path, 0.0).len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
