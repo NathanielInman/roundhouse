@@ -554,6 +554,13 @@ pub struct Reason {
 pub struct Lamp {
     pub level: Level,
     pub reasons: Vec<Reason>,
+    /// Reasons acknowledged with `rh ack`: still true, not lighting the lamp.
+    pub acked: Vec<Reason>,
+    /// What this machine gives no reading of, so no rule watches it: "CPU
+    /// temperature", "memory pressure".
+    pub unwatched: Vec<String>,
+    /// Nothing at all could be read: calm would be a guess.
+    pub blind: bool,
 }
 
 /// Another machine's lamp, read from its daemon.

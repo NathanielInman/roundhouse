@@ -9,7 +9,7 @@
 //! `{"cmd":"lamp","token":"..."}` is answered.
 
 use crate::config::RemoteHostConfig;
-use crate::model::{Host, Lamp, RemoteHost, Session, Snapshot};
+use crate::model::{Host, Lamp, Reason, RemoteHost, Session, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
@@ -38,15 +38,18 @@ pub struct View {
 /// machines lit. Two machines that watch each other would otherwise hand the
 /// same reason back and forth forever.
 fn own(lamp: &Lamp) -> Lamp {
-    let reasons: Vec<_> = lamp
-        .reasons
-        .iter()
-        .filter(|r| !r.key.starts_with(crate::lamp::REMOTE_KEY))
-        .cloned()
-        .collect();
+    let mine = |v: &[Reason]| -> Vec<Reason> {
+        v.iter()
+            .filter(|r| !r.key.starts_with(crate::lamp::REMOTE_KEY))
+            .cloned()
+            .collect()
+    };
+    let reasons = mine(&lamp.reasons);
     Lamp {
         level: reasons.iter().map(|r| r.level).max().unwrap_or_default(),
         reasons,
+        acked: mine(&lamp.acked),
+        ..lamp.clone()
     }
 }
 
@@ -201,7 +204,7 @@ pub fn fold(prev: Option<&RemoteHost>, host: &RemoteHostConfig, view: Option<Vie
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Level, Reason};
+    use crate::model::Level;
 
     fn host(name: &str, addr: &str) -> RemoteHostConfig {
         RemoteHostConfig {

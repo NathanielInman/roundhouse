@@ -2,6 +2,7 @@
 //! config, the collectors, the lamp rules, the socket protocol and the
 //! waybar reader.
 
+pub mod ack;
 pub mod collect;
 pub mod config;
 pub mod history;

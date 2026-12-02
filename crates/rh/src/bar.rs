@@ -39,6 +39,12 @@ pub fn icon(cfg: &Config, level: Level, session: bool) -> String {
 }
 
 pub fn line(snap: &Snapshot, cfg: &Config) -> BarLine {
+    if snap.lamp.blind {
+        return BarLine {
+            tooltip: "Nothing on this machine can be read, so the lamp cannot say how it is".into(),
+            ..offline(cfg)
+        };
+    }
     let mut text = icon(cfg, snap.lamp.level, snap.session.is_some());
     if let Some(p) = pinned(snap, &cfg.bar.pin) {
         text.push(' ');
@@ -52,6 +58,12 @@ pub fn line(snap: &Snapshot, cfg: &Config) -> BarLine {
     } else {
         tip.extend(snap.lamp.reasons.iter().map(|r| format!("• {}", r.text)));
     }
+    tip.extend(
+        snap.lamp
+            .acked
+            .iter()
+            .map(|r| format!("Acknowledged: {}", r.text)),
+    );
     if let Some(s) = &snap.session {
         tip.push(format!(
             "Recording session · {} · watching for dropouts",
@@ -137,6 +149,15 @@ mod tests {
         assert!(l
             .tooltip
             .contains("Config problem: lamp.disk_wran: unknown field `disk_wran`\n"));
+    }
+
+    #[test]
+    fn a_blind_lamp_is_not_calm() {
+        let mut s = Snapshot::default();
+        s.lamp.blind = true;
+        let l = line(&s, &Config::default());
+        assert_eq!(l.class, "offline");
+        assert!(!l.tooltip.contains("calm"));
     }
 
     #[test]

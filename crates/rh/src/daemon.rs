@@ -34,6 +34,8 @@ struct State {
     session: Option<rh_core::model::Session>,
     /// The session `session.auto` started because an app is recording.
     auto: AutoSession,
+    /// Reasons acknowledged with `rh ack`.
+    acks: rh_core::ack::Acks,
     /// Take a sample now rather than at the next tick.
     wake: bool,
     /// Deep samples still owed to `rh status` with the drawer closed.
@@ -413,6 +415,26 @@ fn handle(shared: Shared, stream: Stream) {
                     ..Reply::ok()
                 }
             }
+            Request::Ack { key, secs } => {
+                let mut st = lock.lock().unwrap();
+                let lamp = &st.snap.lamp;
+                let mut lit = lamp.reasons.iter().chain(&lamp.acked);
+                match lit.find(|r| r.key == key).cloned() {
+                    Some(r) => {
+                        st.acks.add(&r, rh_core::now(), secs);
+                        acks_changed(&mut st, cv)
+                    }
+                    None => Reply::err(format!("nothing lit has the key `{key}`")),
+                }
+            }
+            Request::Unack { key } => {
+                let mut st = lock.lock().unwrap();
+                if st.acks.remove(&key) {
+                    acks_changed(&mut st, cv)
+                } else {
+                    Reply::err(format!("`{key}` is not acknowledged"))
+                }
+            }
             Request::BoardVisible { visible } => {
                 let mut st = lock.lock().unwrap();
                 st.visible = visible;
@@ -426,6 +448,21 @@ fn handle(shared: Shared, stream: Stream) {
         ) {
             return;
         }
+    }
+}
+
+/// Saves the acknowledgements, shows them in the latest snapshot and has the
+/// bar and the drawer hear about it now.
+fn acks_changed(st: &mut State, cv: &Condvar) -> Reply {
+    let State { acks, snap, .. } = st;
+    acks.apply(&mut snap.lamp, rh_core::now());
+    acks.save(&rh_core::paths::acks_file());
+    let snapshot = Some(Box::new(snap.clone()));
+    st.wake = true;
+    cv.notify_all();
+    Reply {
+        snapshot,
+        ..Reply::ok()
     }
 }
 
@@ -597,6 +634,12 @@ fn sampler(shared: Shared) {
         snap.remotes = remotes;
         snap.lamp = lamp.update(&snap, &cfg.lamp);
         snap.config_error = cfg_error;
+        {
+            let mut st = lock.lock().unwrap();
+            if st.acks.apply(&mut snap.lamp, snap.now) {
+                st.acks.save(&rh_core::paths::acks_file());
+            }
+        }
         history.record(&snap);
         let bar = serde_json::to_string(&crate::bar::line(&snap, &cfg)).unwrap_or_default();
         let ev = event_line(&Event::Snapshot {
@@ -670,6 +713,7 @@ pub fn run() -> anyhow::Result<i32> {
             session: load_session(),
             auto: AutoSession::default(),
             remotes: vec![],
+            acks: rh_core::ack::Acks::load(&rh_core::paths::acks_file()),
             wake: false,
             deep: 0,
             deep_done: 0,

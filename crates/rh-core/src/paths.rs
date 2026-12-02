@@ -108,6 +108,11 @@ pub fn session_file() -> PathBuf {
     state_dir().join("session.json")
 }
 
+/// Acknowledged reasons, kept so they survive a daemon restart.
+pub fn acks_file() -> PathBuf {
+    state_dir().join("acks.json")
+}
+
 pub fn board_log() -> PathBuf {
     state_dir().join("board.log")
 }

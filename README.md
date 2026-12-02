@@ -63,6 +63,10 @@ audio interface, each with its fix.
 `rh history` says what the lamp said while you were away (`--since 7d`,
 `--json`); the daemon keeps every change on disk.
 
+`rh ack` is for what you already know: `rh ack /data` (or the Ack button next
+to a reason in the drawer) stops that reason lighting the lamp until it clears
+or gets worse, and `--for 7d` until then. `rh unack` takes it back.
+
 `rh session on` starts a recording session, which lasts until `rh session
 off` or a click on the session line in the drawer. While it is on, PipeWire
 dropouts and loud fans light the lamp as a heads-up (outside a session a

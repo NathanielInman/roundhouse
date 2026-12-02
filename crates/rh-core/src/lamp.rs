@@ -414,16 +414,48 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
     r.out
 }
 
-fn lamp_of(mut reasons: Vec<Reason>) -> Lamp {
+fn lamp_of(s: &Snapshot, mut reasons: Vec<Reason>) -> Lamp {
     reasons.sort_by_key(|x| std::cmp::Reverse(x.level));
     let level = reasons.first().map(|x| x.level).unwrap_or(Level::Calm);
-    Lamp { level, reasons }
+    let (unwatched, blind) = unwatched(s);
+    Lamp {
+        level,
+        reasons,
+        unwatched,
+        blind,
+        ..Default::default()
+    }
+}
+
+/// What every machine should have a reading of and this one gave none, and
+/// whether that is everything.
+fn unwatched(s: &Snapshot) -> (Vec<String>, bool) {
+    let m = &s.machine;
+    let has = [
+        ("memory", m.memory.total > 0),
+        ("memory pressure", m.pressure.memory.is_some()),
+        ("CPU temperature", m.cpu.temp.is_some()),
+        (
+            "disks",
+            s.disks
+                .iter()
+                .any(|d| d.kind == DiskKind::Local && d.filesystems.iter().any(|f| f.total > 0)),
+        ),
+    ];
+    let missing: Vec<String> = has
+        .iter()
+        .filter(|(_, ok)| !ok)
+        .map(|(n, _)| n.to_string())
+        .collect();
+    let blind = missing.len() == has.len();
+    (missing, blind)
 }
 
 /// Works out the lamp from one snapshot, with no memory of earlier ones.
 /// Pure, so the rules are easy to test; `rh status` without a daemon uses it.
 pub fn evaluate(s: &Snapshot, t: &LampConfig) -> Lamp {
     lamp_of(
+        s,
         rules(s, t, &|_| Level::Calm)
             .into_iter()
             .map(|r| r.reason)
@@ -535,7 +567,7 @@ impl LampState {
             true
         });
         out.sort_by(|a, b| a.key.cmp(&b.key));
-        lamp_of(out)
+        lamp_of(s, out)
     }
 }
 
@@ -558,9 +590,20 @@ pub(crate) mod tests {
 
     #[test]
     fn calm_by_default() {
-        let lamp = evaluate(&Snapshot::default(), &LampConfig::default());
+        let mut s = Snapshot::default();
+        s.machine.memory.total = 100;
+        s.machine.memory.available = 90;
+        let lamp = evaluate(&s, &LampConfig::default());
         assert_eq!(lamp.level, Level::Calm);
         assert!(lamp.reasons.is_empty());
+        // It says what it could not look at.
+        assert_eq!(
+            lamp.unwatched,
+            ["memory pressure", "CPU temperature", "disks"]
+        );
+        assert!(!lamp.blind);
+        // Nothing read at all (a platform with no collectors) is not calm.
+        assert!(evaluate(&Snapshot::default(), &LampConfig::default()).blind);
     }
 
     #[test]
@@ -904,7 +947,8 @@ pub(crate) mod tests {
             filesystems: vec![fs("/data", 96, 4)],
             ..Default::default()
         });
-        let lamp = evaluate(&s, &LampConfig::default());
+        let mut lamp = evaluate(&s, &LampConfig::default());
+        lamp.acked = lamp.reasons.clone();
         let out = serde_json::to_value(&lamp).unwrap();
         covers(&fixture, &out, "lamp");
     }

@@ -7,5 +7,15 @@
       "tab": "storage",
       "key": "fs:/data"
     }
-  ]
+  ],
+  "acked": [
+    {
+      "level": "act",
+      "text": "/data is 96% full",
+      "tab": "storage",
+      "key": "fs:/data"
+    }
+  ],
+  "unwatched": ["CPU temperature"],
+  "blind": false
 }

@@ -87,6 +87,9 @@ window.roundhouse * { font-family: inherit; }
   color: @rh_fg;
 }
 .verdict button:hover { color: @rh_accent; }
+.verdict button.ack { color: @rh_dim; font-size: 10.5px; }
+.verdict button.ack:hover { color: @rh_accent; }
+.verdict .acked button { color: @rh_dim; }
 
 .notice { color: @rh_heads_up; font-size: 11px; }
 

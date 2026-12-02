@@ -60,6 +60,17 @@ pub enum Request {
         #[serde(default)]
         on: Option<bool>,
     },
+    /// Acknowledges a lit reason by its key, for `secs` or until it clears.
+    /// The reply carries the snapshot after.
+    Ack {
+        key: String,
+        #[serde(default)]
+        secs: Option<f64>,
+    },
+    /// Takes an acknowledgement back.
+    Unack {
+        key: String,
+    },
     /// Stops the daemon and the drawer, for `rh restart` and for replacing a
     /// daemon whose binary was upgraded.
     Quit,

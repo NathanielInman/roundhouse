@@ -59,6 +59,7 @@ flowchart LR
 | Socket | `$XDG_RUNTIME_DIR/roundhouse/rh.sock` | `ROUNDHOUSE_RUNTIME_DIR` |
 | Daemon lock | `$XDG_RUNTIME_DIR/roundhouse/daemon.lock` | `ROUNDHOUSE_RUNTIME_DIR` |
 | Lamp history | `~/.local/state/roundhouse/history.jsonl` | `ROUNDHOUSE_STATE_DIR` |
+| Acknowledged reasons | `~/.local/state/roundhouse/acks.json` | `ROUNDHOUSE_STATE_DIR` |
 | Recording session | `~/.local/state/roundhouse/session.json` | `ROUNDHOUSE_STATE_DIR` |
 | Drawer binary | `rh-board` next to `rh`, else on `PATH` | `ROUNDHOUSE_BOARD` |
 
@@ -306,6 +307,29 @@ Each reason carries a `key` naming its rule (`cpu.temp`, `fs:/data`,
 `drive:nvme0n1`, `gpu:RTX 3080`, `mem.pressure`), stable across samples.
 `rh status` without a daemon has no history and shows the bare rules.
 
+### Acknowledging
+
+`rh ack` lists what is lit. `rh ack WHAT` (a key, or words only one reason
+has) or a reason's Ack button in the drawer acknowledges it: it moves from
+`lamp.reasons` to `lamp.acked`, stays listed and dimmed, and no longer lights
+the lamp. The acknowledgement ends when the condition clears or reaches a
+higher level than it was acknowledged at, so it cannot hide a new problem.
+`--for 7d` gives it a time limit instead, and then it outlives the condition
+clearing (but not getting worse), for things that come and go. `rh unack` and
+the drawer's Undo take it back.
+
+They are kept in `$ROUNDHOUSE_STATE_DIR/acks.json` across restarts. Since a
+share or another machine takes a while to be read after a start, a condition
+that has not shown up counts as cleared only after ten minutes.
+
+### What it cannot see
+
+`lamp.unwatched` names what the machine gives no reading of, out of memory,
+memory pressure, CPU temperature and disks, and the drawer's last line and
+`rh status` say it: a kernel without PSI has no memory pressure rule. When
+all of them are missing (a platform with no collectors yet) `lamp.blind` is
+set and the bar shows `offline`, since calm would be a guess.
+
 ### Temperature limits
 
 A safe temperature depends on the part: a Ryzen 9000 boosts until 95°C by
@@ -464,11 +488,14 @@ request.
 {"cmd":"subscribe","kind":"board"}
 {"cmd":"subscribe","kind":"bar"}
 {"cmd":"session","on":true}
+{"cmd":"ack","key":"fs:/data","secs":604800}
+{"cmd":"unack","key":"fs:/data"}
 {"cmd":"quit"}
 ```
 
 Replies are `{"ok":true}` with optional `snapshot`, `version` or `error`.
-`session` without `on` toggles, and its reply carries the snapshot after the
+`ack` without `secs` lasts until the condition clears; both `ack` and `unack`
+reply with the snapshot after. `session` without `on` toggles, and its reply carries the snapshot after the
 change. A `ping` reply carries when the daemon `started` (so `rh history` does not
 call a stretch nobody watched calm) and `"stale":true` from a daemon whose binary an
 upgrade replaced. `quit` replies, tells the drawer to quit and exits.

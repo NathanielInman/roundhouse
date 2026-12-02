@@ -1093,6 +1093,7 @@ impl Drawer {
         self.chip.add_css_class(level);
         let n = s.lamp.reasons.len();
         self.chip.set_label(&match s.lamp.level {
+            _ if s.lamp.blind => "unknown".to_string(),
             Level::Calm => "calm".to_string(),
             Level::HeadsUp => format!("{n} heads-up"),
             Level::Act => "needs you".to_string(),
@@ -1110,8 +1111,11 @@ impl Drawer {
         self.render_network(s, &cfg);
         self.ports.rows.set(&port_rows(&s.ports));
         let n_tabs = self.tabs.iter().filter(|(_, b)| b.is_visible()).count();
-        self.foot
-            .set_label(&format!("1-{n_tabs} tabs · Esc close · {}", s.host.os));
+        let mut foot = format!("1-{n_tabs} tabs · Esc close · {}", s.host.os);
+        if !s.lamp.unwatched.is_empty() {
+            foot.push_str(&format!(" · not watched: {}", s.lamp.unwatched.join(", ")));
+        }
+        self.foot.set_label(&foot);
     }
 
     fn render_machine(&self, s: &Snapshot, cfg: &Config) {
@@ -1119,19 +1123,24 @@ impl Drawer {
         let p = &self.machine;
 
         // Verdict: the reasons behind the lamp, each one a link to its tab.
+        // Acknowledged ones follow, dimmed.
         let sig: String = s
             .lamp
             .reasons
             .iter()
             .map(|r| r.text.as_str())
+            .chain(std::iter::once("\0"))
+            .chain(s.lamp.acked.iter().map(|r| r.text.as_str()))
             .collect::<Vec<_>>()
             .join("\n");
         if *p.reasons_sig.borrow() != sig {
             while let Some(c) = p.reasons.first_child() {
                 p.reasons.remove(&c);
             }
-            for r in &s.lamp.reasons {
+            let lit = s.lamp.reasons.iter().map(|r| (r, false));
+            for (r, acked) in lit.chain(s.lamp.acked.iter().map(|r| (r, true))) {
                 let b = gtk::Button::with_label(&r.text);
+                b.set_hexpand(true);
                 if let Some(l) = b.child().and_downcast::<gtk::Label>() {
                     l.set_xalign(0.0);
                     l.set_wrap(true);
@@ -1143,7 +1152,30 @@ impl Drawer {
                         d.select(&tab);
                     }
                 });
-                p.reasons.append(&b);
+                let a = gtk::Button::with_label(if acked { "Undo" } else { "Ack" });
+                a.add_css_class("ack");
+                a.set_valign(gtk::Align::Start);
+                a.set_tooltip_text(Some(if acked {
+                    "Light the lamp for this again"
+                } else {
+                    "Stop lighting the lamp for this until it clears or gets worse"
+                }));
+                let key = r.key.clone();
+                a.connect_clicked(move |_| {
+                    let key = key.clone();
+                    send_quiet(if acked {
+                        Request::Unack { key }
+                    } else {
+                        Request::Ack { key, secs: None }
+                    });
+                });
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                if acked {
+                    row.add_css_class("acked");
+                }
+                row.append(&b);
+                row.append(&a);
+                p.reasons.append(&row);
             }
             *p.reasons_sig.borrow_mut() = sig;
         }
@@ -1153,7 +1185,8 @@ impl Drawer {
         if s.lamp.level != Level::Calm {
             p.verdict.add_css_class(s.lamp.level.as_str());
         }
-        p.verdict.set_visible(!s.lamp.reasons.is_empty());
+        p.verdict
+            .set_visible(!s.lamp.reasons.is_empty() || !s.lamp.acked.is_empty());
 
         // A recording session watches for dropouts and loud fans; one click
         // ends it.

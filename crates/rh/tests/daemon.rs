@@ -178,6 +178,41 @@ fn answers_and_feeds_the_bar() {
     assert!(line["tooltip"].as_str().unwrap().contains("Memory"));
 }
 
+/// A reason that is known stops lighting the lamp, survives a restart, and
+/// comes back when asked.
+#[test]
+fn an_acknowledged_reason_stays_quiet() {
+    let mut d = Daemon::with_config("ack", "[lamp]\nmem_free_act = 100\n");
+    let lamp = |d: &Daemon| d.request(r#"{"cmd":"snapshot"}"#)["snapshot"]["lamp"].clone();
+    let has = |l: &Value, list: &str| {
+        let l = l[list].as_array().cloned().unwrap_or_default();
+        l.iter().any(|r| r["key"] == "mem.free")
+    };
+    let until = |d: &Daemon, list: &str| {
+        let start = Instant::now();
+        while !has(&lamp(d), list) {
+            assert!(start.elapsed() < Duration::from_secs(10), "{}", lamp(d));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    until(&d, "reasons");
+    let r = d.request(r#"{"cmd":"ack","key":"mem.free"}"#);
+    let l = &r["snapshot"]["lamp"];
+    assert!(has(l, "acked") && !has(l, "reasons"), "{r}");
+    assert_eq!(d.request(r#"{"cmd":"ack","key":"no.such"}"#)["ok"], false);
+    // A fresh daemon on the same state keeps it.
+    d.request(r#"{"cmd":"quit"}"#);
+    exit_within(&mut d.child, Duration::from_secs(5)).expect("daemon kept running");
+    let _ = std::fs::remove_file(d.sock());
+    d.child = spawn(rh(&d.root).arg("daemon"));
+    d.wait();
+    until(&d, "acked");
+    assert!(!has(&lamp(&d), "reasons"));
+    let r = d.request(r#"{"cmd":"unack","key":"mem.free"}"#);
+    assert!(has(&r["snapshot"]["lamp"], "reasons"), "{r}");
+    assert!(!d.root.join("state/acks.json").exists());
+}
+
 /// `rh status` with the drawer closed prints what the drawer would show.
 #[test]
 fn a_full_snapshot_has_what_an_open_drawer_gets() {

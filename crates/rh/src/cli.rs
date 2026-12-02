@@ -18,6 +18,9 @@ Usage:
   rh bar                              the waybar module (prints JSON lines)
   rh session [on|off|toggle]          a recording session: audio dropouts and loud
                                       fans light the lamp (no argument: show it)
+  rh ack [WHAT|all] [--for 7d]        stop a reason lighting the lamp until it
+                                      clears or gets worse (no argument: list)
+  rh unack WHAT|all                   light the lamp for it again
   rh status [--json] [--show-ip]      print what the drawer shows (the public
                                       IP stays hidden without --show-ip)
   rh history [--since 24h] [--json]   what the lamp said, and when
@@ -72,7 +75,8 @@ fn takes(cmd: &str) -> Option<(&'static [&'static str], &'static [&'static str],
         "status" => (&["--json", "--show-ip"], &[], 0),
         "history" => (&["--json"], &["--since"], 0),
         "doctor" => (&["--audio"], &[], 0),
-        "session" => (&[], &[], 1),
+        "session" | "unack" => (&[], &[], 1),
+        "ack" => (&[], &["--for"], 1),
         "hide" | "bar" | "daemon" | "restart" => (&[], &[], 0),
         _ => return None,
     })
@@ -147,6 +151,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         }
         Some("status") => status(flag(rest, "--json"), flag(rest, "--show-ip")),
         Some("session") => session(rest.first().map(String::as_str)),
+        Some(cmd @ ("ack" | "unack")) => ack(cmd == "ack", rest),
         Some("history") => history(
             value(rest, "--since").as_deref().unwrap_or("24h"),
             flag(rest, "--json"),
@@ -478,6 +483,96 @@ fn session(arg: Option<&str>) -> Result<i32> {
     Ok(0)
 }
 
+/// The reason `what` means: its key, else the only one whose key or words
+/// contain it.
+fn find_reason<'a>(
+    what: &str,
+    of: &'a [rh_core::model::Reason],
+) -> Result<&'a rh_core::model::Reason> {
+    if let Some(r) = of.iter().find(|r| r.key == what) {
+        return Ok(r);
+    }
+    let low = what.to_lowercase();
+    let hits: Vec<_> = of
+        .iter()
+        .filter(|r| r.key.to_lowercase().contains(&low) || r.text.to_lowercase().contains(&low))
+        .collect();
+    match hits.as_slice() {
+        [one] => Ok(one),
+        [] => Err(anyhow!("no reason matches `{what}` (`rh ack` lists them)")),
+        many => Err(anyhow!(
+            "`{what}` matches {}; give one key",
+            many.iter()
+                .map(|r| r.key.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+fn ack(on: bool, args: &[String]) -> Result<i32> {
+    let secs = match value(args, "--for") {
+        Some(v) => Some(
+            rh_core::parse_span(&v)
+                .ok_or_else(|| anyhow!("--for takes a span like 30m, 24h or 7d"))?,
+        ),
+        None => None,
+    };
+    // The plain word, skipping `--for` and its value.
+    let what = args
+        .iter()
+        .enumerate()
+        .find(|(i, a)| !a.starts_with('-') && (*i == 0 || args[i - 1] != "--for"))
+        .map(|(_, a)| a.as_str());
+    ensure_daemon()?;
+    let (s, _) = snapshot(false);
+    let lamp = s.lamp;
+    let Some(what) = what else {
+        if !on {
+            return Err(anyhow!("unack what? (`rh ack` lists them)"));
+        }
+        if lamp.reasons.is_empty() && lamp.acked.is_empty() {
+            println!("nothing is lit");
+        }
+        for (tag, list) in [("lit", &lamp.reasons), ("acked", &lamp.acked)] {
+            for r in list {
+                println!("{tag:<6} {:<9} {}  ({})", r.level.as_str(), r.text, r.key);
+            }
+        }
+        return Ok(0);
+    };
+    let of = if on { &lamp.reasons } else { &lamp.acked };
+    let picked: Vec<_> = if what == "all" {
+        of.iter().collect()
+    } else {
+        vec![find_reason(what, of)?]
+    };
+    if picked.is_empty() {
+        println!(
+            "{}",
+            if on {
+                "nothing is lit"
+            } else {
+                "nothing is acknowledged"
+            }
+        );
+    }
+    for r in picked {
+        let key = r.key.clone();
+        send(&if on {
+            Request::Ack { key, secs }
+        } else {
+            Request::Unack { key }
+        })?;
+        println!(
+            "{}: {}",
+            if on { "acknowledged" } else { "lit again" },
+            r.text
+        );
+    }
+    Ok(0)
+}
+
 fn status(json: bool, show_ip: bool) -> Result<i32> {
     let (s, _) = snapshot(true);
     if json {
@@ -493,6 +588,7 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         rh_core::duration(s.host.uptime)
     );
     let lamp = match s.lamp.level {
+        _ if s.lamp.blind => "unknown: nothing on this machine can be read".to_string(),
         Level::Calm => "calm".to_string(),
         l => format!(
             "{}: {}",
@@ -506,6 +602,12 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         ),
     };
     println!("{:<12}{lamp}", "lamp");
+    for r in &s.lamp.acked {
+        println!("{:<12}acknowledged: {}", "", r.text);
+    }
+    if !s.lamp.unwatched.is_empty() {
+        println!("{:<12}not watched: {}", "", s.lamp.unwatched.join(", "));
+    }
     if s.session.is_some() {
         println!("{:<12}{}", "session", session_line(&s));
     }
