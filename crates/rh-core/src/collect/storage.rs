@@ -445,7 +445,8 @@ impl Storage {
             .collect();
 
         // source -> (fstype, (mount, id), readonly)
-        let mut by_source: BTreeMap<String, (String, Vec<(String, u32)>, bool)> = BTreeMap::new();
+        type SourceGroup = (String, Vec<(String, u32)>, bool);
+        let mut by_source: BTreeMap<String, SourceGroup> = BTreeMap::new();
         // Mount points that show a filesystem's own root rather than a bind
         // of one of its directories.
         let top: Vec<&str> = entries

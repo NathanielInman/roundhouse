@@ -1285,8 +1285,10 @@ pub(crate) mod tests {
             filesystems: vec![small],
             ..Default::default()
         });
-        let mut t = LampConfig::default();
-        t.disk_ample_gb = 0.0;
+        let t = LampConfig {
+            disk_ample_gb: 0.0,
+            ..Default::default()
+        };
         let lamp = evaluate(&s, &t);
         assert_eq!(lamp.level, Level::HeadsUp);
         assert_eq!(lamp.reasons[0].key, "fs:/small");
@@ -1351,8 +1353,10 @@ pub(crate) mod tests {
             ..r1.clone()
         };
         r1.reasons.extend(r2.reasons.clone());
-        let mut s2 = Snapshot::default();
-        s2.remotes = vec![r1, r2];
+        let s2 = Snapshot {
+            remotes: vec![r1, r2],
+            ..Default::default()
+        };
         let lamp2 = evaluate(&s2, &LampConfig::default());
         let fs_reason = lamp2
             .reasons
