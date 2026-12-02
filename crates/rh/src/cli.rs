@@ -246,12 +246,8 @@ fn daemon_answers() -> bool {
 fn start_daemon() -> Result<()> {
     let exe = paths::exe().ok_or_else(|| anyhow!("cannot find the rh binary"))?;
     let log = paths::daemon_log();
-    std::fs::create_dir_all(paths::state_dir())?;
-    let spawn = || -> Result<std::process::Child> {
-        let out = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log)?;
+    let spawn = || -> Result<()> {
+        let out = paths::open_private_append(&log)?;
         let mut cmd = std::process::Command::new(&exe);
         cmd.arg("daemon")
             // Not the caller's directory: it may be on a share or a stick
@@ -263,27 +259,40 @@ fn start_daemon() -> Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
-            // Its own session, so closing the terminal or restarting the bar
-            // does not take the daemon with it.
+            // Double-fork inside a new session so the daemon is immediately
+            // reparented to init and the caller can reap the intermediate
+            // child synchronously without leaking zombies.
             unsafe {
                 cmd.pre_exec(|| {
                     libc::setsid();
-                    Ok(())
+                    match libc::fork() {
+                        -1 => Err(std::io::Error::last_os_error()),
+                        0 => Ok(()),
+                        _ => libc::_exit(0),
+                    }
                 });
             }
+            let mut child = cmd.spawn()?;
+            let _ = child.wait();
         }
-        Ok(cmd.spawn()?)
+        #[cfg(not(unix))]
+        {
+            let mut child = cmd.spawn()?;
+            std::thread::spawn(move || child.wait());
+        }
+        Ok(())
     };
-    let mut child = spawn()?;
+    spawn()?;
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut last_try = std::time::Instant::now();
     while std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
         if daemon_answers() {
-            std::thread::spawn(move || child.wait());
             return Ok(());
         }
-        if let Ok(Some(_)) = child.try_wait() {
-            child = spawn()?;
+        if last_try.elapsed() >= Duration::from_millis(500) {
+            let _ = spawn();
+            last_try = std::time::Instant::now();
         }
     }
     Err(anyhow!("the daemon did not start; see {}", log.display()))
@@ -318,6 +327,74 @@ fn reexec_bar() {
 #[cfg(not(unix))]
 fn reexec_bar() {}
 
+#[cfg_attr(not(unix), allow(dead_code))]
+enum BarRead {
+    Closed,
+    TimedOut(&'static str),
+}
+
+#[cfg(unix)]
+fn bar_connect() -> Result<std::os::unix::net::UnixStream> {
+    rh_core::protocol::subscribe_raw_stream(SubKind::Bar)
+}
+
+#[cfg(not(unix))]
+fn bar_connect() -> Result<()> {
+    rh_core::protocol::subscribe_raw(SubKind::Bar).map(|_| ())
+}
+
+#[cfg(unix)]
+fn read_bar_stream(
+    s: std::os::unix::net::UnixStream,
+    out: &mut impl Write,
+    last: &mut String,
+) -> std::io::Result<BarRead> {
+    use std::io::{BufRead, BufReader, ErrorKind};
+
+    let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut reader = BufReader::new(s);
+    let mut buf = String::new();
+    let mut first = true;
+    loop {
+        buf.clear();
+        match reader.read_line(&mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                if first {
+                    first = false;
+                    let _ = reader
+                        .get_ref()
+                        .set_read_timeout(Some(Duration::from_secs(30)));
+                }
+                let line = buf.trim_end_matches(&['\r', '\n'][..]);
+                if line != *last {
+                    writeln!(out, "{line}")?;
+                    out.flush()?;
+                    *last = line.to_string();
+                }
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Ok(BarRead::TimedOut(if first {
+                    "Roundhouse daemon did not answer in time"
+                } else {
+                    "Roundhouse sampler stalled - check `rh status`"
+                }));
+            }
+            Err(_) => break,
+        }
+    }
+    Ok(BarRead::Closed)
+}
+
+#[cfg(not(unix))]
+fn read_bar_stream(
+    _: (),
+    _out: &mut impl Write,
+    _last: &mut String,
+) -> std::io::Result<BarRead> {
+    Ok(BarRead::Closed)
+}
+
 fn bar() -> Result<i32> {
     let (cfg, _) = Config::load();
     let offline = serde_json::to_string(&crate::bar::offline(&cfg))?;
@@ -332,20 +409,23 @@ fn bar() -> Result<i32> {
         if paths::exe_replaced() {
             reexec_bar();
         }
-        match rh_core::protocol::subscribe_raw(SubKind::Bar) {
-            Ok(lines) => {
-                for line in lines {
-                    let Ok(line) = line else { break };
-                    if line != last {
-                        writeln!(out, "{line}")?;
+        match bar_connect() {
+            Ok(stream) => match read_bar_stream(stream, &mut out, &mut last)? {
+                BarRead::TimedOut(why) => {
+                    let stale = serde_json::to_string(&crate::bar::offline_with(&cfg, why))?;
+                    if last != stale {
+                        writeln!(out, "{stale}")?;
                         out.flush()?;
-                        last = line;
+                        last = stale;
                     }
-                }
-                if paths::exe_replaced() {
                     continue;
                 }
-            }
+                BarRead::Closed => {
+                    if paths::exe_replaced() {
+                        continue;
+                    }
+                }
+            },
             Err(_) if started.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) => {
                 started = Some(std::time::Instant::now());
                 let _ = ensure_daemon();
@@ -362,15 +442,30 @@ fn bar() -> Result<i32> {
     }
 }
 
-/// A snapshot from the daemon, or a fresh local one when it is not running.
-fn snapshot(full: bool) -> (Snapshot, bool) {
-    if let Ok(r) = rh_core::protocol::request(&Request::Snapshot { full }) {
-        if let Some(s) = r.snapshot {
-            if s.now > 0.0 {
-                return (*s, true);
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SnapSource {
+    Live,
+    StaleDaemon(String),
+    LocalFallback,
+}
+
+/// A snapshot from the daemon, or a fresh local one when it is not running or stale.
+fn snapshot(full: bool) -> (Snapshot, SnapSource) {
+    let src = match rh_core::protocol::request(&Request::Snapshot { full }) {
+        Ok(r) if r.ok => {
+            if let Some(s) = r.snapshot {
+                if s.now > 0.0 {
+                    return (*s, SnapSource::Live);
+                }
             }
+            SnapSource::StaleDaemon("daemon returned an empty snapshot".into())
         }
-    }
+        Ok(r) => SnapSource::StaleDaemon(
+            r.error
+                .unwrap_or_else(|| "daemon did not return a fresh snapshot".into()),
+        ),
+        Err(_) => SnapSource::LocalFallback,
+    };
     let (cfg, err) = Config::load();
     let mut c = rh_core::collect::Collector::new();
     c.sample(true, true, &cfg);
@@ -378,7 +473,7 @@ fn snapshot(full: bool) -> (Snapshot, bool) {
     let mut s = c.sample(true, true, &cfg);
     s.lamp = rh_core::lamp::evaluate(&s, &cfg.lamp);
     s.config_error = err;
-    (s, false)
+    (s, src)
 }
 
 fn history(since: &str, json: bool) -> Result<i32> {
@@ -394,12 +489,15 @@ fn history(since: &str, json: bool) -> Result<i32> {
         return Ok(0);
     }
     for e in entries {
-        let mut what = e
+        let mut parts: Vec<String> = e
             .reasons
             .iter()
-            .map(|r| r.text.as_str())
-            .collect::<Vec<_>>()
-            .join("; ");
+            .map(|r| rh_core::printable(&r.text))
+            .collect();
+        for r in &e.acked {
+            parts.push(format!("acked: {}", rh_core::printable(&r.text)));
+        }
+        let mut what = parts.join("; ");
         if e.session {
             what = if what.is_empty() {
                 "recording session".into()
@@ -458,11 +556,13 @@ fn session_line(s: &Snapshot) -> String {
 fn session(arg: Option<&str>) -> Result<i32> {
     let on = match arg {
         None => {
-            let (s, live) = snapshot(false);
-            if !live {
-                println!("off (the daemon is not running)");
-            } else {
-                println!("{}", session_line(&s));
+            let (s, src) = snapshot(false);
+            match src {
+                SnapSource::Live => println!("{}", session_line(&s)),
+                SnapSource::StaleDaemon(why) => {
+                    println!("off (daemon stalled: {})", rh_core::printable(&why))
+                }
+                SnapSource::LocalFallback => println!("off (the daemon is not running)"),
             }
             return Ok(0);
         }
@@ -504,9 +604,10 @@ fn find_reason<'a>(
         [one] => Ok(one),
         [] => Err(anyhow!("no reason matches `{what}` (`rh ack` lists them)")),
         many => Err(anyhow!(
-            "`{what}` matches {}; give one key",
+            "`{}` matches {}; give one key",
+            rh_core::printable(what),
             many.iter()
-                .map(|r| r.key.as_str())
+                .map(|r| rh_core::printable(&r.key))
                 .collect::<Vec<_>>()
                 .join(", ")
         )),
@@ -528,7 +629,14 @@ fn ack(on: bool, args: &[String]) -> Result<i32> {
         .find(|(i, a)| !a.starts_with('-') && (*i == 0 || args[i - 1] != "--for"))
         .map(|(_, a)| a.as_str());
     ensure_daemon()?;
-    let (s, _) = snapshot(false);
+    let (s, src) = snapshot(false);
+    match src {
+        SnapSource::Live => {}
+        SnapSource::StaleDaemon(why) => {
+            return Err(anyhow!("daemon is stale: {}", rh_core::printable(&why)));
+        }
+        SnapSource::LocalFallback => return Err(anyhow!("the daemon is not running")),
+    }
     let lamp = s.lamp;
     let Some(what) = what else {
         if !on {
@@ -539,7 +647,12 @@ fn ack(on: bool, args: &[String]) -> Result<i32> {
         }
         for (tag, list) in [("lit", &lamp.reasons), ("acked", &lamp.acked)] {
             for r in list {
-                println!("{tag:<6} {:<9} {}  ({})", r.level.as_str(), r.text, r.key);
+                println!(
+                    "{tag:<6} {:<9} {}  ({})",
+                    r.level.as_str(),
+                    rh_core::printable(&r.text),
+                    rh_core::printable(&r.key)
+                );
             }
         }
         return Ok(0);
@@ -570,14 +683,15 @@ fn ack(on: bool, args: &[String]) -> Result<i32> {
         println!(
             "{}: {}",
             if on { "acknowledged" } else { "lit again" },
-            r.text
+            rh_core::printable(&r.text)
         );
     }
     Ok(0)
 }
 
 fn status(json: bool, show_ip: bool) -> Result<i32> {
-    let (s, _) = snapshot(true);
+    let p = |s: &str| rh_core::printable(s);
+    let (s, src) = snapshot(true);
     if json {
         println!("{}", serde_json::to_string_pretty(&s)?);
         return Ok(0);
@@ -585,12 +699,23 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     let m = &s.machine;
     println!(
         "{} · {} · {} {} · up {}",
-        s.host.name,
-        s.host.os,
+        p(&s.host.name),
+        p(&s.host.os),
         std::env::consts::OS,
-        s.host.kernel,
+        p(&s.host.kernel),
         rh_core::duration(s.host.uptime)
     );
+    match &src {
+        SnapSource::Live => {}
+        SnapSource::StaleDaemon(why) => println!(
+            "{:<12}showing a local sample (daemon: {})",
+            "note",
+            p(why)
+        ),
+        SnapSource::LocalFallback => {
+            println!("{:<12}daemon is not running; showing a local sample", "note")
+        }
+    }
     let lamp = match s.lamp.level {
         _ if s.lamp.blind => "unknown: nothing on this machine can be read".to_string(),
         Level::Calm => "calm".to_string(),
@@ -600,23 +725,24 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
             s.lamp
                 .reasons
                 .iter()
-                .map(|r| r.text.as_str())
+                .map(|r| p(&r.text))
                 .collect::<Vec<_>>()
                 .join("; ")
         ),
     };
     println!("{:<12}{lamp}", "lamp");
     for r in &s.lamp.acked {
-        println!("{:<12}acknowledged: {}", "", r.text);
+        println!("{:<12}acknowledged: {}", "", p(&r.text));
     }
     if !s.lamp.unwatched.is_empty() {
-        println!("{:<12}not watched: {}", "", s.lamp.unwatched.join(", "));
+        let uw: Vec<_> = s.lamp.unwatched.iter().map(|u| p(u)).collect();
+        println!("{:<12}not watched: {}", "", uw.join(", "));
     }
     if s.session.is_some() {
         println!("{:<12}{}", "session", session_line(&s));
     }
     let t = Config::load().0.lamp;
-    let mut cpu = format!("{}  {:.0}%", m.cpu.model, m.cpu.usage);
+    let mut cpu = format!("{}  {:.0}%", p(&m.cpu.model), m.cpu.usage);
     if let Some(temp) = m.cpu.temp {
         cpu.push_str(&format!("  {}", t.cpu_temp(m.cpu.temp_limit).show(temp)));
     }
@@ -642,7 +768,7 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         psi(m.pressure.io)
     );
     for g in &m.gpus {
-        let mut line = g.name.clone();
+        let mut line = p(&g.name);
         if let Some(u) = g.usage {
             line.push_str(&format!("  {u:.0}%"));
         }
@@ -657,12 +783,12 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     let mut fans: Vec<String> = m
         .fans
         .iter()
-        .map(|f| format!("{} {} RPM", f.name, f.rpm))
+        .map(|f| format!("{} {} RPM", p(&f.name), f.rpm))
         .collect();
     fans.extend(
         m.gpus
             .iter()
-            .filter_map(|g| g.fan.map(|f| format!("{} {f:.0}%", g.name))),
+            .filter_map(|g| g.fan.map(|f| format!("{} {f:.0}%", p(&g.name)))),
     );
     if !fans.is_empty() {
         println!("{:<12}{}", "fans", fans.join("  "));
@@ -670,11 +796,12 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     let n = &m.network;
     let units = Config::load().0.network.units;
     let rate = |b: f64| rh_core::collect::net::rate_in(b, &units);
+    let ifaces: Vec<_> = n.interfaces.iter().map(|i| p(i)).collect();
     let mut net = format!(
         "down {}  up {}  ({})",
         rate(n.down),
         rate(n.up),
-        n.interfaces.join(", ")
+        ifaces.join(", ")
     );
     // Hidden unless asked for, so a shared terminal does not give it away.
     match (&n.public_ip, &n.public_ipv6) {
@@ -682,7 +809,7 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         _ if !show_ip => net.push_str("  public IP hidden (--show-ip)"),
         (v4, v6) => {
             for ip in [v4, v6].into_iter().flatten() {
-                net.push_str(&format!("  public {ip}"));
+                net.push_str(&format!("  public {}", p(ip)));
             }
         }
     }
@@ -693,13 +820,13 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     }
     println!("{:<12}{net}", "network");
     let reach = |r: &rh_core::model::Reach| match (r.ok, r.ms) {
-        (true, Some(ms)) => format!("{} {ms:.1} ms", r.target),
-        (true, None) => format!("{} (waiting)", r.target),
-        (false, _) if !r.ever => format!("{} (does not answer ping)", r.target),
-        (false, _) => format!("{} NOT ANSWERING", r.target),
+        (true, Some(ms)) => format!("{} {ms:.1} ms", p(&r.target)),
+        (true, None) => format!("{} (waiting)", p(&r.target)),
+        (false, _) if !r.ever => format!("{} (does not answer ping)", p(&r.target)),
+        (false, _) => format!("{} NOT ANSWERING", p(&r.target)),
     };
     let mut way = vec![match &n.route {
-        Some(r) => format!("route {} ({})", r.text(), r.families()),
+        Some(r) => format!("route {} ({})", p(&r.text()), r.families()),
         None if !n.probed => "route not probed yet".into(),
         None => "no default route".into(),
     }];
@@ -719,8 +846,8 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         println!(
             "{:<12}Tailscale {}{}  {} of {} peers online",
             "",
-            t.state,
-            t.ips.first().map(|ip| format!(" {ip}")).unwrap_or_default(),
+            p(&t.state),
+            t.ips.first().map(|ip| format!(" {}", p(ip))).unwrap_or_default(),
             t.peers_online,
             t.peers
         );
@@ -729,8 +856,8 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         println!(
             "{:<12}{} {}  {}",
             "",
-            t.name,
-            t.text(),
+            p(&t.name),
+            p(&t.text()),
             match (t.up, t.idle()) {
                 (false, _) => "down".to_string(),
                 (true, true) => "up, idle".to_string(),
@@ -739,7 +866,7 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         );
     }
     for l in &n.links {
-        let mut line = l.name.clone();
+        let mut line = p(&l.name);
         if let Some(sp) = l.speed {
             line.push_str(&format!("  {}", rh_core::collect::net::speed(sp)));
         }
@@ -767,7 +894,7 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
             g.quantum,
             g.rate,
             g.latency_ms(),
-            g.driver,
+            p(&g.driver),
             g.load,
             g.xruns_minute
         );
@@ -775,17 +902,17 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     for st in &a.streams {
         let mut line = format!(
             "{} {}",
-            st.card,
+            p(&st.card),
             if st.capture { "recording" } else { "playing" }
         );
         if let Some(o) = &st.owner {
-            line.push_str(&format!(" via {o}"));
+            line.push_str(&format!(" via {}", p(o)));
         }
         if let Some(r) = st.rate {
             line.push_str(&format!("  {r} Hz"));
         }
         if !st.format.is_empty() {
-            line.push_str(&format!(" {}", st.format));
+            line.push_str(&format!(" {}", p(&st.format)));
         }
         if let Some(l) = st.latency_ms {
             line.push_str(&format!("  {l:.1} ms"));
@@ -793,14 +920,15 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         println!("{:<12}{line}", if a.graph.is_some() { "" } else { "audio" });
     }
     if !a.midi.is_empty() {
-        println!("{:<12}{}", "midi", a.midi.join(", "));
+        let midi: Vec<_> = a.midi.iter().map(|m| p(m)).collect();
+        println!("{:<12}{}", "midi", midi.join(", "));
     }
     println!("storage");
     for d in &s.disks {
         let mut head = match (&d.model, d.kind) {
-            (_, DiskKind::OnDemand) => format!("{} (automount, not mounted)", d.name),
-            (Some(model), _) => format!("{model} ({})", d.name),
-            (None, _) => d.name.clone(),
+            (_, DiskKind::OnDemand) => format!("{} (automount, not mounted)", p(&d.name)),
+            (Some(model), _) => format!("{} ({})", p(model), p(&d.name)),
+            (None, _) => p(&d.name),
         };
         if let Some(temp) = d.temp {
             head.push_str(&format!("  {}", t.drive_temp(d.temp_limit).show(temp)));
@@ -816,23 +944,24 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
                 String::new()
             };
             let stale = if f.stale {
-                format!("  ({})", f.stale_text())
+                format!("  ({})", p(&f.stale_text()))
             } else if let Some(ms) = f.probe_ms {
                 format!("  ({ms:.0} ms{})", if f.slow() { ", slow" } else { "" })
             } else {
                 String::new()
             };
+            let mount = p(&paths_tilde(&f.mounts[0]));
             if f.total == 0 {
                 println!(
                     "    {:<24}{}",
-                    format!("{}{extra}", paths_tilde(&f.mounts[0])),
-                    f.stale_text()
+                    format!("{mount}{extra}"),
+                    p(&f.stale_text())
                 );
                 continue;
             }
             println!(
                 "    {:<24}{:>8} / {:<8}{:>4.0}%{stale}",
-                format!("{}{extra}", paths_tilde(&f.mounts[0])),
+                format!("{mount}{extra}"),
                 human(f.used),
                 human(f.total),
                 f.used_pct()
@@ -840,37 +969,47 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         }
     }
     for h in &s.remotes {
-        let state = if h.online {
+        let state = if h.auth_failed {
+            "bad token".into()
+        } else if h.blind {
+            "blind (nothing readable)".into()
+        } else if h.stale {
+            "stale (clock or frozen sample)".into()
+        } else if h.online {
             match h.reasons.first() {
-                Some(r) => format!("{}: {}", h.level.as_str(), r.text),
+                Some(r) => format!("{}: {}", h.level.as_str(), p(&r.text)),
                 None => "calm".into(),
             }
         } else if h.ever && h.sleeps {
             "asleep or off".into()
-        } else if h.ever {
+        } else if h.ever || h.overdue {
             "not answering".into()
         } else {
             "never answered".into()
         };
-        println!("{:<12}{} ({})  {state}", "remote", h.name, h.addr);
+        println!("{:<12}{} ({})  {state}", "remote", p(&h.name), p(&h.addr));
     }
     if !s.ports.is_empty() {
         println!("ports");
-        for p in &s.ports {
-            let who = match (&p.process, &p.cwd) {
-                (Some(proc_), Some(cwd)) => format!("{proc_} in {}", paths_tilde(cwd)),
-                (Some(proc_), None) => proc_.clone(),
-                (None, _) if p.uid == 0 => "system".into(),
-                (None, _) => format!("uid {}", p.uid),
+        for p_entry in &s.ports {
+            let who = match (&p_entry.process, &p_entry.cwd) {
+                (Some(proc_), Some(cwd)) => format!("{} in {}", p(proc_), p(&paths_tilde(cwd))),
+                (Some(proc_), None) => p(proc_),
+                (None, _) if p_entry.uid == 0 => "system".into(),
+                (None, _) => format!("uid {}", p_entry.uid),
             };
-            let exp = match p.exposure.as_str() {
+            let exp = match p_entry.exposure.as_str() {
                 "all" => "EVERY INTERFACE".to_string(),
-                "address" => p.addr.clone(),
+                "address" => p(&p_entry.addr),
                 _ => "this machine".to_string(),
             };
             println!(
                 "    {:<10}{:<18}{who}",
-                format!(":{}{}", p.port, if p.proto == "udp" { "/udp" } else { "" }),
+                format!(
+                    ":{}{}",
+                    p_entry.port,
+                    if p_entry.proto == "udp" { "/udp" } else { "" }
+                ),
                 exp
             );
         }
@@ -885,9 +1024,9 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
             };
             println!(
                 "    {:<24}{traffic:<24}{}  {}",
-                a.name,
-                a.counts(),
-                a.peers_text(2)
+                p(&a.name),
+                p(&a.counts()),
+                p(&a.peers_text(2))
             );
         }
     }
@@ -897,9 +1036,9 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         for a in busy {
             println!(
                 "    {:<24}{:>8}  {}",
-                a.name,
+                p(&a.name),
                 rh_core::model::cores_text(a.recent),
-                a.describe()
+                p(&a.describe())
             );
         }
     }
@@ -910,11 +1049,16 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
                 .cap
                 .map(|c| format!(" of {}", human(c)))
                 .unwrap_or_default();
-            println!("    {:<24}{:>8}{cap}  {}", a.name, human(a.mem), a.detail);
+            println!(
+                "    {:<24}{:>8}{cap}  {}",
+                p(&a.name),
+                human(a.mem),
+                p(&a.detail)
+            );
         }
     }
     if let Some(e) = &s.config_error {
-        println!("\nconfig: {e}");
+        println!("\nconfig: {}", p(e));
     }
     Ok(0)
 }
@@ -935,6 +1079,8 @@ fn check(ok: Option<bool>, what: &str, detail: &str) {
         Some(false) => "fail",
         None => "info",
     };
+    let what = rh_core::printable(what);
+    let detail = rh_core::printable(detail);
     if detail.is_empty() {
         println!("{tag} {what}");
     } else {
@@ -1156,11 +1302,24 @@ fn doctor_setup() -> Result<i32> {
         None => check(None, "config", "no config file, using defaults"),
     }
     let ping = rh_core::protocol::request(&Request::Ping).ok();
+    let daemon_fresh = ping
+        .as_ref()
+        .is_some_and(|r| r.sample_age.is_none_or(|age| age <= 30.0));
+    if ping.is_some() && !daemon_fresh {
+        failed = true;
+    }
     check(
-        ping.is_some().then_some(true),
+        ping.as_ref().map(|_| daemon_fresh),
         "daemon",
         &match &ping {
-            Some(r) => format!("running{}", cost(r)),
+            Some(r) => match r.sample_age {
+                Some(age) if age > 30.0 => format!(
+                    "running, but last sample was {} ago (stalled)",
+                    rh_core::duration(age)
+                ),
+                Some(age) => format!("running (last sample {:.1}s ago{})", age, cost(r)),
+                None => format!("running{}", cost(r)),
+            },
             None => "not running (`rh bar` or `rh toggle` starts it)".into(),
         },
     );
@@ -1308,10 +1467,68 @@ fn doctor_setup() -> Result<i32> {
                     &format!("listening on {a} but remote.token is empty, so nothing is served"),
                 )
             }
-            Ok(a) => check(Some(true), "remote", &format!("serving the lamp on {a}")),
+            Ok(a) if ping.is_some() => match rh_core::remote::ask_status(&a.to_string(), &cfg.remote.token) {
+                rh_core::remote::AskResult::Ok(_) | rh_core::remote::AskResult::Starting => {
+                    check(Some(true), "remote", &format!("serving the lamp on {a}"))
+                }
+                rh_core::remote::AskResult::BadToken => {
+                    failed = true;
+                    check(
+                        Some(false),
+                        "remote",
+                        &format!("listener on {a} rejected configured remote.token"),
+                    )
+                }
+                rh_core::remote::AskResult::Unreachable => {
+                    failed = true;
+                    check(
+                        Some(false),
+                        "remote",
+                        &format!("configured to listen on {a}, but nothing answers there"),
+                    )
+                }
+            },
+            Ok(a) => check(
+                None,
+                "remote",
+                &format!("configured to serve the lamp on {a} (daemon not running)"),
+            ),
             Err(e) => {
                 failed = true;
                 check(Some(false), "remote", &e)
+            }
+        }
+    }
+    if !cfg.remote.hosts.is_empty() {
+        for (h, res) in cfg
+            .remote
+            .hosts
+            .iter()
+            .zip(rh_core::remote::ask_all_status(&cfg.remote.hosts))
+        {
+            let label = format!("remote {}", h.name);
+            match res {
+                rh_core::remote::AskResult::Ok(v) => check(
+                    Some(true),
+                    &label,
+                    &format!("{} ({}) answered ({})", h.addr, v.host.name, v.lamp.level.as_str()),
+                ),
+                rh_core::remote::AskResult::Starting => {
+                    check(Some(true), &label, &format!("{} is starting", h.addr))
+                }
+                rh_core::remote::AskResult::BadToken => {
+                    failed = true;
+                    check(Some(false), &label, &format!("{} rejected our token", h.addr))
+                }
+                rh_core::remote::AskResult::Unreachable if h.sleeps => check(
+                    None,
+                    &label,
+                    &format!("{} did not answer (sleeps)", h.addr),
+                ),
+                rh_core::remote::AskResult::Unreachable => {
+                    failed = true;
+                    check(Some(false), &label, &format!("{} is unreachable", h.addr))
+                }
             }
         }
     }

@@ -40,10 +40,10 @@ pub fn icon(cfg: &Config, level: Level, session: bool) -> String {
 
 pub fn line(snap: &Snapshot, cfg: &Config) -> BarLine {
     if snap.lamp.blind {
-        return BarLine {
-            tooltip: "Nothing on this machine can be read, so the lamp cannot say how it is".into(),
-            ..offline(cfg)
-        };
+        return offline_with(
+            cfg,
+            "Nothing on this machine can be read, so the lamp cannot say how it is",
+        );
     }
     let mut text = icon(cfg, snap.lamp.level, snap.session.is_some());
     if let Some(p) = pinned(snap, &cfg.bar.pin) {
@@ -76,6 +76,9 @@ pub fn line(snap: &Snapshot, cfg: &Config) -> BarLine {
             rh_core::config::first_problem(e)
         ));
     }
+    if !snap.lamp.unwatched.is_empty() {
+        tip.push(format!("Not watched: {}", snap.lamp.unwatched.join(", ")));
+    }
     tip.push(String::new());
     let t = &cfg.lamp;
     let mut cpu = format!("CPU {:.0}%", m.cpu.usage);
@@ -98,16 +101,21 @@ pub fn line(snap: &Snapshot, cfg: &Config) -> BarLine {
         }
         tip.push(s);
     }
+    let tooltip = tip
+        .into_iter()
+        .map(|l| escape(&rh_core::printable(&l)))
+        .collect::<Vec<_>>()
+        .join("\n");
     BarLine {
         text,
         class: level.as_str().into(),
         alt: level.as_str().into(),
-        tooltip: escape(&tip.join("\n")),
+        tooltip,
     }
 }
 
-/// What the bar shows while the daemon cannot be reached.
-pub fn offline(cfg: &Config) -> BarLine {
+/// What the bar shows while the daemon cannot be reached, with a specific reason.
+pub fn offline_with(cfg: &Config, reason: &str) -> BarLine {
     BarLine {
         text: cfg
             .bar
@@ -116,8 +124,13 @@ pub fn offline(cfg: &Config) -> BarLine {
             .unwrap_or_else(|| cfg.bar.icon.clone()),
         class: "offline".into(),
         alt: "offline".into(),
-        tooltip: "Roundhouse daemon is not running".into(),
+        tooltip: escape(&rh_core::printable(reason)),
     }
+}
+
+/// What the bar shows while the daemon cannot be reached.
+pub fn offline(cfg: &Config) -> BarLine {
+    offline_with(cfg, "Roundhouse daemon is not running")
 }
 
 #[cfg(test)]
@@ -214,5 +227,35 @@ mod tests {
         assert_eq!(line(&s, &cfg).text, cfg.bar.icon);
         cfg.bar.icon_offline = Some("x".into());
         assert_eq!(offline(&cfg).text, "x");
+    }
+
+    #[test]
+    fn unwatched_subsystems_show_in_tooltip() {
+        let mut s = Snapshot::default();
+        s.lamp.unwatched = vec!["units".into(), "disks".into()];
+        let l = line(&s, &Config::default());
+        assert!(l.tooltip.contains("Not watched: units, disks"));
+    }
+
+    #[test]
+    fn tooltip_sanitizes_control_characters_and_escapes() {
+        let mut s = Snapshot::default();
+        s.lamp.level = Level::Act;
+        s.lamp.reasons.push(Reason {
+            level: Level::Act,
+            text: "bad\x1b[31m\nfake line".into(),
+            tab: "network".into(),
+            key: "remote:x".into(),
+            ..Default::default()
+        });
+        let l = line(&s, &Config::default());
+        assert!(!l.tooltip.contains('\x1b'));
+        assert!(!l.tooltip.contains("\nfake line"));
+        assert!(l.tooltip.contains("bad fake line"));
+
+        let off = offline_with(&Config::default(), "stalled\x1b[2J\n<now>");
+        assert!(!off.tooltip.contains('\x1b'));
+        assert!(!off.tooltip.contains('\n'));
+        assert_eq!(off.tooltip, "stalled &lt;now&gt;");
     }
 }

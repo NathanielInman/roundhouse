@@ -22,6 +22,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 const OPEN_EVERY: Duration = Duration::from_secs(1);
 const CLOSED_EVERY: Duration = Duration::from_secs(5);
+const SAMPLE_STALE: Duration = Duration::from_secs(30);
+const BAR_KEEPALIVE: Duration = Duration::from_secs(10);
 
 struct State {
     cfg: Config,
@@ -30,6 +32,14 @@ struct State {
     visible: bool,
     boards: Vec<Sub>,
     bars: Vec<Sub>,
+    /// Monotonic clock origin for durations that must ignore wall-clock steps.
+    started_mono: Instant,
+    /// When the sampler last finished a sample.
+    last_sample: Option<Instant>,
+    /// When a line was last broadcast to subscribed bars.
+    bar_sent: Instant,
+    /// `(dev, ino)` of this daemon's bound Unix socket.
+    socket_id: (u64, u64),
     /// The recording session started with `rh session on`, while one is on.
     session: Option<rh_core::model::Session>,
     /// The session `session.auto` started because an app is recording.
@@ -69,27 +79,31 @@ struct AutoSession {
 }
 
 impl AutoSession {
-    /// Follows whether a matching app is recording, at `now`.
-    fn update(&mut self, recording: bool, now: f64) {
+    /// Follows whether a matching app is recording, at `(wall, mono)`.
+    fn update(&mut self, recording: bool, wall: f64, mono: f64) {
         if recording {
             self.quiet_since = None;
             if !self.dismissed {
                 self.on.get_or_insert(rh_core::model::Session {
-                    since: now,
+                    since: wall,
                     auto: true,
                 });
             }
             return;
         }
         self.dismissed = false;
-        let quiet = *self.quiet_since.get_or_insert(now);
-        if now - quiet >= AUTO_RELEASE {
+        let quiet = *self.quiet_since.get_or_insert(mono);
+        if mono - quiet >= AUTO_RELEASE {
             self.on = None;
         }
     }
 }
 
 impl State {
+    fn mono(&self) -> f64 {
+        self.started_mono.elapsed().as_secs_f64()
+    }
+
     /// The session in effect: one started by hand wins.
     fn session(&self) -> Option<rh_core::model::Session> {
         self.session.clone().or_else(|| self.auto.on.clone())
@@ -184,7 +198,7 @@ fn broadcast(subs: &mut Vec<Sub>, line: &str) -> usize {
 /// this binary. Bars see their stream end; a replaced bar restarts itself,
 /// and the new one starts the new daemon. The drawer starts again on the
 /// next click.
-fn retire(st: &mut State) -> ! {
+fn retire_with(st: &mut State, code: i32) -> ! {
     let quit: Arc<str> = event_line(&Event::Quit).into();
     for b in std::mem::take(&mut st.boards) {
         // Waits for room rather than skipping: the drawer must hear this.
@@ -192,10 +206,14 @@ fn retire(st: &mut State) -> ! {
         let _ = b.tx.send(quit.clone());
         b.finish();
     }
-    // The lock is still held, so no new daemon has bound it yet.
-    let _ = std::fs::remove_file(rh_core::paths::socket_path());
+    // Only remove the socket if its inode still matches the one we bound.
+    rh_core::transport::remove_owned_socket();
     eprintln!("rh: exiting");
-    std::process::exit(0)
+    std::process::exit(code)
+}
+
+fn retire(st: &mut State) -> ! {
+    retire_with(st, 0)
 }
 
 fn event_line(e: &Event) -> String {
@@ -212,10 +230,10 @@ fn save_session(s: Option<&rh_core::model::Session>) {
     let path = rh_core::paths::session_file();
     match s {
         Some(s) => {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
+            let json = serde_json::to_string(s).unwrap_or_default();
+            if let Err(e) = rh_core::paths::write_private(&path, json.as_bytes()) {
+                eprintln!("rh: cannot save session: {e}");
             }
-            let _ = std::fs::write(&path, serde_json::to_string(s).unwrap_or_default());
         }
         None => {
             let _ = std::fs::remove_file(&path);
@@ -242,13 +260,7 @@ fn spawn_board() -> Result<Ended, String> {
         "cannot find rh-board: install it next to rh or on the daemon's PATH, then run `rh doctor`",
     )?;
     let log = rh_core::paths::board_log();
-    if let Some(dir) = log.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let out = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log);
+    let out = rh_core::paths::open_private_append(&log);
     let mut cmd = std::process::Command::new(&bin);
     cmd.stdin(std::process::Stdio::null());
     if let Ok(f) = out {
@@ -349,14 +361,18 @@ fn handle(shared: Shared, stream: Stream) {
         };
         let (lock, cv) = &*shared;
         let reply = match req {
-            Request::Ping => Reply {
-                version: Some(env!("CARGO_PKG_VERSION").into()),
-                pid: Some(std::process::id()),
-                proto: Some(rh_core::protocol::PROTO),
-                started: Some(*STARTED.get_or_init(rh_core::now)),
-                stale: rh_core::paths::exe_replaced(),
-                ..Reply::ok()
-            },
+            Request::Ping => {
+                let st = lock.lock().unwrap();
+                Reply {
+                    version: Some(env!("CARGO_PKG_VERSION").into()),
+                    pid: Some(std::process::id()),
+                    proto: Some(rh_core::protocol::PROTO),
+                    started: Some(*STARTED.get_or_init(rh_core::now)),
+                    stale: rh_core::paths::exe_replaced(),
+                    sample_age: st.last_sample.map(|t| t.elapsed().as_secs_f64()),
+                    ..Reply::ok()
+                }
+            }
             Request::Quit => {
                 let _ = send_line(
                     &mut writer,
@@ -368,10 +384,19 @@ fn handle(shared: Shared, stream: Stream) {
                 let mut st = lock.lock().unwrap();
                 if full && !st.visible {
                     st = full_sample(st, cv);
+                } else if st.last_sample.is_none() {
+                    st = cv
+                        .wait_timeout_while(st, Duration::from_secs(3), |s| s.last_sample.is_none())
+                        .unwrap()
+                        .0;
                 }
-                Reply {
-                    snapshot: Some(Box::new(st.snap.clone())),
-                    ..Reply::ok()
+                if st.last_sample.is_none_or(|t| t.elapsed() > SAMPLE_STALE) {
+                    Reply::err("no fresh sample available")
+                } else {
+                    Reply {
+                        snapshot: Some(Box::new(st.snap.clone())),
+                        ..Reply::ok()
+                    }
                 }
             }
             Request::Subscribe { kind } => {
@@ -457,16 +482,22 @@ fn handle(shared: Shared, stream: Stream) {
                 let mut lit = lamp.reasons.iter().chain(&lamp.acked);
                 match lit.find(|r| r.key == key).cloned() {
                     Some(r) => {
-                        st.acks.add(&r, rh_core::now(), secs);
-                        acks_changed(&mut st, cv)
+                        let prev = st.acks.clone();
+                        let wall = rh_core::now();
+                        let mono = st.mono();
+                        st.acks.add(&r, wall, mono, secs);
+                        acks_changed(&mut st, cv, prev, wall, mono)
                     }
                     None => Reply::err(format!("nothing lit has the key `{key}`")),
                 }
             }
             Request::Unack { key } => {
                 let mut st = lock.lock().unwrap();
+                let prev = st.acks.clone();
                 if st.acks.remove(&key) {
-                    acks_changed(&mut st, cv)
+                    let wall = rh_core::now();
+                    let mono = st.mono();
+                    acks_changed(&mut st, cv, prev, wall, mono)
                 } else {
                     Reply::err(format!("`{key}` is not acknowledged"))
                 }
@@ -488,11 +519,22 @@ fn handle(shared: Shared, stream: Stream) {
 }
 
 /// Saves the acknowledgements, shows them in the latest snapshot and has the
-/// bar and the drawer hear about it now.
-fn acks_changed(st: &mut State, cv: &Condvar) -> Reply {
+/// bar and the drawer hear about it now. Reverts on write error so memory and
+/// disk never diverge.
+fn acks_changed(
+    st: &mut State,
+    cv: &Condvar,
+    prev: rh_core::ack::Acks,
+    wall: f64,
+    mono: f64,
+) -> Reply {
+    if let Err(e) = st.acks.save(&rh_core::paths::acks_file()) {
+        st.acks = prev;
+        return Reply::err(format!("cannot save acknowledgement: {e}"));
+    }
+    let unreadable = rh_core::ack::unreadable_prefixes(&st.snap);
     let State { acks, snap, .. } = st;
-    acks.apply(&mut snap.lamp, rh_core::now());
-    acks.save(&rh_core::paths::acks_file());
+    acks.apply(&mut snap.lamp, wall, mono, &unreadable);
     let snapshot = Some(Box::new(snap.clone()));
     st.wake = true;
     cv.notify_all();
@@ -525,30 +567,39 @@ fn full_sample<'a>(
 /// drawer is open or a host is not answering, and every 15 s otherwise.
 fn remote_watcher(shared: Shared) {
     let (lock, cv) = &*shared;
+    let mut tracker = rh_core::remote::RemoteTracker::default();
+    let started = Instant::now();
     loop {
         let (hosts, visible, prev) = {
             let st = lock.lock().unwrap();
             (st.cfg.remote.hosts.clone(), st.visible, st.remotes.clone())
         };
+        tracker.prune(&hosts);
+        let answers = rh_core::remote::ask_all_status(&hosts);
+        let wall = rh_core::now();
+        let mono = started.elapsed().as_secs_f64();
         let remotes: Vec<_> = hosts
             .iter()
-            .zip(rh_core::remote::ask_all(&hosts))
-            .map(|(h, view)| {
+            .zip(answers)
+            .map(|(h, res)| {
                 let before = prev.iter().find(|p| p.name == h.name);
-                rh_core::remote::fold(before, h, view)
+                tracker.fold_tracked(before, h, res, wall, mono)
             })
             .collect();
-        // A host that is not answering is asked again sooner, so one that
-        // was starting or rebooting shows up quickly.
-        let missing = remotes.iter().any(|h| h.misses > 0 && !h.sleeps);
+        // A host that is not answering (unless it sleeps), failed auth, or is
+        // stale is asked again sooner so recoveries and fixes show up quickly.
+        let missing = remotes
+            .iter()
+            .any(|h| (!h.online && !h.sleeps) || h.auth_failed || h.stale);
         let mut st = lock.lock().unwrap();
-        // A host that changed its mind is news: sample now, not at the
-        // next tick.
+        // A host that changed state is news: sample now, not at the next tick.
         let changed = st
             .remotes
             .iter()
-            .map(|h| (h.online, h.level))
-            .ne(remotes.iter().map(|h| (h.online, h.level)));
+            .map(|h| (h.online, h.level, h.auth_failed, h.blind, h.stale, h.overdue))
+            .ne(remotes
+                .iter()
+                .map(|h| (h.online, h.level, h.auth_failed, h.blind, h.stale, h.overdue)));
         st.remotes = remotes;
         if changed {
             st.wake = true;
@@ -567,11 +618,17 @@ fn remote_watcher(shared: Shared) {
 
 /// Serves this machine's lamp to other machines on `remote.listen`.
 fn remote_server(shared: Shared, addr: std::net::SocketAddr) {
-    let listener = match std::net::TcpListener::bind(addr) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("rh: cannot serve the lamp on {addr}: {e}");
-            return;
+    let mut logged = false;
+    let listener = loop {
+        match std::net::TcpListener::bind(addr) {
+            Ok(l) => break l,
+            Err(e) => {
+                if !logged {
+                    eprintln!("rh: cannot serve the lamp on {addr}: {e} (retrying)");
+                    logged = true;
+                }
+                std::thread::sleep(Duration::from_secs(5));
+            }
         }
     };
     eprintln!("rh: serving the lamp on {addr}");
@@ -585,6 +642,9 @@ fn remote_server(shared: Shared, addr: std::net::SocketAddr) {
         let Some(place) = place else { continue };
         let (view, token) = {
             let st = shared.0.lock().unwrap();
+            if st.last_sample.is_some_and(|t| t.elapsed() > SAMPLE_STALE) {
+                continue;
+            }
             (
                 rh_core::remote::View::of(&st.snap),
                 st.cfg.remote.token.clone(),
@@ -614,6 +674,24 @@ fn essential(name: &'static str, f: impl FnOnce() + Send + 'static) {
 /// the main thread does).
 const PANICKED: i32 = 101;
 
+/// Exits if the sampler stalls past `SAMPLE_STALE` so systemd or the bar starts
+/// a fresh daemon instead of leaving clients reading a frozen lamp.
+fn watchdog(shared: Shared) {
+    let (lock, _) = &*shared;
+    loop {
+        std::thread::sleep(Duration::from_secs(5));
+        let mut st = lock.lock().unwrap();
+        let stalled = st.last_sample.unwrap_or(st.started_mono).elapsed() > SAMPLE_STALE;
+        if stalled {
+            eprintln!(
+                "rh: sampler has not finished a sample in {}s; exiting",
+                SAMPLE_STALE.as_secs()
+            );
+            retire_with(&mut st, PANICKED);
+        }
+    }
+}
+
 fn sampler(shared: Shared) {
     let mut collector = Collector::new();
     let mut mtime = config_mtime();
@@ -629,11 +707,17 @@ fn sampler(shared: Shared) {
         if cfg!(debug_assertions) && std::env::var_os("ROUNDHOUSE_TEST_PANIC").is_some() {
             panic!("asked to by ROUNDHOUSE_TEST_PANIC");
         }
-        let (cfg, cfg_error, visible, deep, watch, remotes) = {
+        let (cfg, cfg_error, visible, deep, watch, remotes, started_mono) = {
             let mut st = lock.lock().unwrap();
-            // An upgrade that replaced this binary is noticed here, within a
-            // tick, and the old daemon retires instead of serving old code.
-            if rh_core::paths::exe_replaced() {
+            // An upgrade that replaced this binary, or another daemon replacing
+            // our socket path, ends this daemon cleanly.
+            if rh_core::paths::exe_replaced()
+                || !rh_core::transport::owns_socket(
+                    &rh_core::paths::socket_path(),
+                    st.socket_id.0,
+                    st.socket_id.1,
+                )
+            {
                 retire(&mut st);
             }
             st.wake = false;
@@ -651,6 +735,7 @@ fn sampler(shared: Shared) {
                 st.deep > 0,
                 st.session().is_some(),
                 st.remotes.clone(),
+                st.started_mono,
             )
         };
 
@@ -658,9 +743,10 @@ fn sampler(shared: Shared) {
         let mut snap = collector.sample(visible, deep, &cfg);
         let session = {
             let mut st = lock.lock().unwrap();
+            let mono = st.mono();
             if cfg.session.auto {
                 let rec = recording(&snap.audio, &cfg.session.cards);
-                st.auto.update(rec, snap.now);
+                st.auto.update(rec, snap.now, mono);
             } else {
                 st.auto = AutoSession::default();
             }
@@ -668,12 +754,17 @@ fn sampler(shared: Shared) {
         };
         snap.session = session;
         snap.remotes = remotes;
-        snap.lamp = lamp.update(&snap, &cfg.lamp);
+        let mono = started_mono.elapsed().as_secs_f64();
+        snap.lamp = lamp.update_at(&snap, &cfg.lamp, mono);
         snap.config_error = cfg_error;
+        let unreadable = rh_core::ack::unreadable_prefixes(&snap);
         {
             let mut st = lock.lock().unwrap();
-            if st.acks.apply(&mut snap.lamp, snap.now) {
-                st.acks.save(&rh_core::paths::acks_file());
+            let mono = st.mono();
+            if st.acks.apply(&mut snap.lamp, snap.now, mono, &unreadable) {
+                if let Err(e) = st.acks.save(&rh_core::paths::acks_file()) {
+                    eprintln!("rh: cannot save acknowledgements: {e}");
+                }
             }
         }
         history.record(&snap);
@@ -687,16 +778,18 @@ fn sampler(shared: Shared) {
             })
         });
         st.snap = snap;
+        st.last_sample = Some(Instant::now());
         if deep || visible {
             st.deep = st.deep.saturating_sub(1);
             st.deep_done += 1;
-            cv.notify_all();
         }
+        cv.notify_all();
         if let Some(ev) = ev {
             broadcast(&mut st.boards, &ev);
         }
-        if bar != st.bar_line {
+        if bar != st.bar_line || st.bar_sent.elapsed() >= BAR_KEEPALIVE {
             st.bar_line = bar.clone();
+            st.bar_sent = Instant::now();
             broadcast(&mut st.bars, &bar);
         }
         // Sleep until the next tick, or until the drawer opens or closes.
@@ -713,11 +806,7 @@ fn sampler(shared: Shared) {
             due = now + every;
         }
         was_visible = st.visible;
-        let wait = if st.deep > 0 {
-            DEEP_GAP.min(due - now)
-        } else {
-            due - now
-        };
+        let wait = if st.deep > 0 { DEEP_GAP } else { due - now };
         let _ = cv
             .wait_timeout_while(st, wait, |s| s.visible == was_visible && !s.wake)
             .unwrap();
@@ -734,7 +823,9 @@ pub fn run() -> anyhow::Result<i32> {
         Err(e) => return Err(e),
     };
     listener.cleanup_on_signal();
+    let socket_id = listener.socket_id();
     STARTED.get_or_init(rh_core::now);
+    let now_mono = Instant::now();
     let (cfg, cfg_error) = Config::load();
     if let Some(e) = &cfg_error {
         eprintln!("rh: {e}");
@@ -747,6 +838,10 @@ pub fn run() -> anyhow::Result<i32> {
             visible: false,
             boards: vec![],
             bars: vec![],
+            started_mono: now_mono,
+            last_sample: None,
+            bar_sent: now_mono,
+            socket_id,
             bar_line: String::new(),
             pending: None,
             board_started: None,
@@ -765,6 +860,8 @@ pub fn run() -> anyhow::Result<i32> {
         essential("sampler", move || sampler(s));
         let s = shared.clone();
         essential("remote", move || remote_watcher(s));
+        let s = shared.clone();
+        essential("watchdog", move || watchdog(s));
         let listen = shared.0.lock().unwrap().cfg.remote.listen.clone();
         if let Some(l) = listen {
             match rh_core::remote::listen_addr(&l) {
@@ -801,27 +898,28 @@ mod tests {
     #[test]
     fn auto_sessions_follow_the_recording() {
         let mut a = AutoSession::default();
-        a.update(true, 0.0);
-        assert!(a.on.as_ref().is_some_and(|s| s.auto && s.since == 0.0));
-        a.update(false, 10.0);
+        a.update(true, 100.0, 0.0);
+        assert!(a.on.as_ref().is_some_and(|s| s.auto && s.since == 100.0));
+        a.update(false, 110.0, 10.0);
         assert!(a.on.is_some());
-        a.update(true, 20.0);
-        a.update(false, 25.0);
+        a.update(true, 120.0, 20.0);
+        a.update(false, 125.0, 25.0);
         assert!(a.on.is_some());
-        a.update(false, 55.0);
+        // Wall clock stepping backwards does not stop release after AUTO_RELEASE monotonic seconds.
+        a.update(false, 10.0, 55.0);
         assert!(a.on.is_none());
     }
 
     #[test]
     fn a_dismissed_session_waits_for_the_next_recording() {
         let mut a = AutoSession::default();
-        a.update(true, 0.0);
+        a.update(true, 0.0, 0.0);
         a.on = None;
         a.dismissed = true;
-        a.update(true, 5.0);
+        a.update(true, 5.0, 5.0);
         assert!(a.on.is_none());
-        a.update(false, 6.0);
-        a.update(true, 7.0);
+        a.update(false, 6.0, 6.0);
+        a.update(true, 7.0, 7.0);
         assert!(a.on.is_some());
     }
 

@@ -98,6 +98,9 @@ pub struct Reply {
     /// it is running old code and should be restarted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stale: bool,
+    /// In a `ping` reply: seconds since the daemon finished its last sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_age: Option<f64>,
 }
 
 impl Reply {
@@ -182,13 +185,18 @@ mod client {
         Ok(reply)
     }
 
-    /// Subscribes and yields raw lines until the daemon goes away.
-    pub fn subscribe_raw(kind: SubKind) -> Result<impl Iterator<Item = std::io::Result<String>>> {
+    /// Subscribes and returns the raw Unix stream so callers can set read timeouts.
+    pub fn subscribe_raw_stream(kind: SubKind) -> Result<std::os::unix::net::UnixStream> {
         let mut s = crate::transport::connect()?;
         let mut line = serde_json::to_string(&Request::Subscribe { kind })?;
         line.push('\n');
         s.write_all(line.as_bytes())?;
-        Ok(BufReader::new(s).lines())
+        Ok(s)
+    }
+
+    /// Subscribes and yields raw lines until the daemon goes away.
+    pub fn subscribe_raw(kind: SubKind) -> Result<impl Iterator<Item = std::io::Result<String>>> {
+        Ok(BufReader::new(subscribe_raw_stream(kind)?).lines())
     }
 
     /// Subscribes and yields parsed events until the daemon goes away. A line
@@ -269,8 +277,17 @@ mod tests {
         };
         let r = serde_json::to_string(&stale).unwrap();
         assert_eq!(r, r#"{"ok":true,"stale":true}"#);
-        // A reply from an older daemon has no `stale`.
+        // A reply from an older daemon has no `stale` or `sample_age`.
         let r: Reply = serde_json::from_str(r#"{"ok":true,"version":"0.3.0"}"#).unwrap();
         assert!(!r.stale);
+        assert_eq!(r.sample_age, None);
+        let aged = Reply {
+            sample_age: Some(2.5),
+            ..Reply::ok()
+        };
+        assert_eq!(
+            serde_json::to_string(&aged).unwrap(),
+            r#"{"ok":true,"sample_age":2.5}"#
+        );
     }
 }

@@ -29,6 +29,7 @@ fn rh_at(bin: &Path, root: &Path) -> Command {
     c.env("ROUNDHOUSE_RUNTIME_DIR", root.join("run"))
         .env("ROUNDHOUSE_STATE_DIR", root.join("state"))
         .env("ROUNDHOUSE_CONFIG_DIR", root.join("config"))
+        .env("XDG_RUNTIME_DIR", root.join("xdg"))
         // Never start a real drawer.
         .env("ROUNDHOUSE_BOARD", "/bin/true")
         .stdout(std::process::Stdio::null())
@@ -54,7 +55,7 @@ impl Daemon {
     fn launch(name: &str, config: &str, copy: bool) -> Daemon {
         let root = std::env::temp_dir().join(format!("rh-e2e-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for d in ["run", "state", "config", "bin"] {
+        for d in ["run", "state", "config", "bin", "xdg"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         std::fs::write(root.join("config/config.toml"), config).unwrap();
@@ -283,7 +284,7 @@ fn a_starting_drawer_gets_the_show_it_missed() {
 fn a_drawer_that_gives_up_is_reported() {
     let root = std::env::temp_dir().join(format!("rh-e2e-noboard-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    for d in ["run", "state", "config"] {
+    for d in ["run", "state", "config", "xdg"] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_rh"));
@@ -342,7 +343,9 @@ fn stopping_removes_the_socket() {
 fn a_panicking_sampler_takes_the_daemon_with_it() {
     let root = std::env::temp_dir().join(format!("rh-e2e-panic-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("run")).unwrap();
+    for d in ["run", "xdg"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
     let mut child = spawn(rh(&root).env("ROUNDHOUSE_TEST_PANIC", "1").arg("daemon"));
     let status = exit_within(&mut child, Duration::from_secs(10));
     let _ = child.kill();
@@ -479,6 +482,7 @@ fn one_machine_reads_anothers_lamp() {
         if a.is_some_and(|h| h["online"] == true) {
             let wrong = hosts.iter().find(|h| h["name"] == "wrong").unwrap();
             assert_eq!(wrong["online"], false, "a bad token must not be served");
+            assert_eq!(wrong["auth_failed"], true, "a bad token must report auth_failed: {wrong}");
             assert!(!a.unwrap()["hostname"].as_str().unwrap().is_empty());
             break;
         }
@@ -488,4 +492,70 @@ fn one_machine_reads_anothers_lamp() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+#[test]
+fn ack_save_failure_leaves_lamp_lit() {
+    let d = Daemon::with_config("ack-fail", "[lamp]\nmem_free_act = 100\n");
+    let has = |l: &Value, list: &str| {
+        l[list]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|r| r["key"] == "mem.free")
+    };
+    let start = Instant::now();
+    loop {
+        let s = d.request(r#"{"cmd":"snapshot"}"#);
+        if has(&s["snapshot"]["lamp"], "reasons") {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{s}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Block acks.json writes by replacing it with a directory.
+    std::fs::create_dir_all(d.root.join("state/acks.json")).unwrap();
+    let r = d.request(r#"{"cmd":"ack","key":"mem.free"}"#);
+    assert_eq!(r["ok"], false, "{r}");
+    let err = r["error"].as_str().unwrap_or("");
+    assert!(err.contains("save"), "{err}");
+    let after = d.request(r#"{"cmd":"snapshot"}"#);
+    assert!(has(&after["snapshot"]["lamp"], "reasons"), "{after}");
+    assert!(!has(&after["snapshot"]["lamp"], "acked"), "{after}");
+}
+
+#[test]
+fn runtime_and_state_paths_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = Daemon::with_config("perms", "[lamp]\nmem_free_act = 100\n");
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&d.root.join("run")), 0o700);
+    assert_eq!(mode(&d.root.join("run/daemon.lock")), 0o600);
+
+    let start = Instant::now();
+    loop {
+        let s = d.request(r#"{"cmd":"snapshot"}"#);
+        let has = s["snapshot"]["lamp"]["reasons"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|r| r["key"] == "mem.free"));
+        if has {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{s}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(d.request(r#"{"cmd":"session","on":true}"#)["ok"], true);
+    assert_eq!(d.request(r#"{"cmd":"ack","key":"mem.free"}"#)["ok"], true);
+
+    assert_eq!(mode(&d.root.join("state")), 0o700);
+    assert_eq!(mode(&d.root.join("state/session.json")), 0o600);
+    assert_eq!(mode(&d.root.join("state/acks.json")), 0o600);
+    let hist = d.root.join("state/history.jsonl");
+    let wait = Instant::now();
+    while !hist.exists() {
+        assert!(wait.elapsed() < Duration::from_secs(10), "history.jsonl not written");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(mode(&hist), 0o600);
 }
