@@ -311,15 +311,24 @@ fn rules(s: &Snapshot, t: &LampConfig, prev: &dyn Fn(&str) -> Level) -> Vec<Raw>
             format!("the router ({}) is not answering", g.target),
             Kind::Steady,
         );
-    } else if let Some(i) = n.internet.as_ref().filter(|i| !i.ok) {
+    } else if let Some(i) = n.internet.as_ref().filter(|i| {
+        // One that has never answered may just be where ping is filtered,
+        // unless DNS fails as well.
+        !i.ok && (i.ever || n.dns.as_ref().is_some_and(|d| !d.ok))
+    }) {
+        let text = if n.gateway.as_ref().is_some_and(|g| g.ok) {
+            format!(
+                "the router answers but the internet ({}) does not",
+                i.target
+            )
+        } else {
+            format!("the internet ({}) is not answering", i.target)
+        };
         r.push(
             "net.internet".into(),
             Level::HeadsUp,
             "network",
-            format!(
-                "the router answers but the internet ({}) does not",
-                i.target
-            ),
+            text,
             Kind::Steady,
         );
     } else if let Some(d) = n.dns.as_ref().filter(|d| !d.ok) {
@@ -889,10 +898,25 @@ pub(crate) mod tests {
             ever: false,
             ..reach("192.168.1.1", false)
         });
+        let lamp = evaluate(&s, &LampConfig::default());
+        assert_eq!(lamp.reasons[0].key, "net.internet");
+        assert_eq!(
+            lamp.reasons[0].text,
+            "the internet (1.1.1.1) is not answering"
+        );
+        // An outside host that never answered, while DNS does, is one where
+        // ping is filtered.
+        let was = s.clone();
+        let n = &mut s.machine.network;
+        n.internet.as_mut().unwrap().ever = false;
+        n.dns.as_mut().unwrap().ok = true;
+        assert!(evaluate(&s, &LampConfig::default()).reasons.is_empty());
+        s.machine.network.dns.as_mut().unwrap().ok = false;
         assert_eq!(
             evaluate(&s, &LampConfig::default()).reasons[0].key,
             "net.internet"
         );
+        s = was;
         s.machine.network.route = None;
         assert_eq!(
             evaluate(&s, &LampConfig::default()).reasons[0].key,

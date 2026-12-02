@@ -139,9 +139,37 @@ pub struct Tailscale {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Route {
     pub iface: String,
+    /// The router's address; empty when the route goes straight onto its
+    /// link (PPP).
     pub gateway: String,
+    /// IPv4 has a default route.
+    #[serde(default = "yes")]
+    pub ipv4: bool,
     /// IPv6 has a default route too.
     pub ipv6: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Route {
+    /// "via 192.168.1.1 on eno1", or "straight onto ppp0".
+    pub fn text(&self) -> String {
+        if self.gateway.is_empty() {
+            format!("straight onto {}", self.iface)
+        } else {
+            format!("via {} on {}", self.gateway, self.iface)
+        }
+    }
+
+    pub fn families(&self) -> &'static str {
+        match (self.ipv4, self.ipv6) {
+            (true, true) => "IPv4 and IPv6",
+            (false, true) => "IPv6 only",
+            _ => "IPv4 only",
+        }
+    }
 }
 
 /// One reachability probe.
@@ -168,7 +196,7 @@ pub struct Link {
     pub up: bool,
     /// Negotiated speed in Mb/s (wired links).
     pub speed: Option<u32>,
-    /// The fastest speed this link has negotiated since the daemon started.
+    /// The fastest speed this link has negotiated since it was plugged in.
     pub best_speed: Option<u32>,
     /// Bytes per second.
     pub down: f64,

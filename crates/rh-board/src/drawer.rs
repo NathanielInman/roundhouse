@@ -367,15 +367,10 @@ fn path_rows(n: &rh_core::model::Network, show_ip: bool) -> Vec<RowData> {
     };
     match &n.route {
         Some(route) => {
-            let v6 = if route.ipv6 {
-                "IPv4 and IPv6"
-            } else {
-                "IPv4 only"
-            };
             rows.push(RowData {
                 name: "Route".into(),
-                detail: format!("via {} on {}", route.gateway, route.iface),
-                right: v6.into(),
+                detail: route.text(),
+                right: route.families().into(),
                 ..Default::default()
             });
         }

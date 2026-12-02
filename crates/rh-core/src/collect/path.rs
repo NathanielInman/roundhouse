@@ -13,7 +13,7 @@
 
 use super::read;
 use crate::model::{Reach, Route};
-use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,36 +24,82 @@ const DEADLINE: Duration = Duration::from_secs(2);
 const OPEN_EVERY: Duration = Duration::from_secs(10);
 const CLOSED_EVERY: Duration = Duration::from_secs(30);
 
-/// The IPv4 default route from `/proc/net/route`: interface and gateway.
-pub fn parse_route(text: &str) -> Option<(String, Ipv4Addr)> {
-    text.lines().skip(1).find_map(|l| {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        let (iface, dest, gw, flags) = (f.first()?, f.get(1)?, f.get(2)?, f.get(3)?);
-        let flags = u32::from_str_radix(flags, 16).ok()?;
-        // RTF_UP and RTF_GATEWAY, to 0.0.0.0.
-        if *dest != "00000000" || flags & 0x3 != 0x3 {
-            return None;
-        }
-        let gw = u32::from_str_radix(gw, 16).ok()?;
-        Some((iface.to_string(), Ipv4Addr::from(gw.swap_bytes())))
-    })
+/// The IPv4 default route from `/proc/net/route`: interface and gateway, the
+/// lowest metric first. A route with no gateway (PPP, some tunnels) goes
+/// straight onto its link and has none.
+pub fn parse_route(text: &str) -> Option<(String, Option<Ipv4Addr>)> {
+    text.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let (iface, dest, gw, flags) = (f.first()?, f.get(1)?, f.get(2)?, f.get(3)?);
+            let flags = u32::from_str_radix(flags, 16).ok()?;
+            let mask = f.get(7).copied().unwrap_or("00000000");
+            // RTF_UP and not RTF_REJECT, to 0.0.0.0/0. A VPN's 0.0.0.0/1 is
+            // not a default route.
+            if *dest != "00000000" || mask != "00000000" || flags & 0x1 == 0 || flags & 0x200 != 0 {
+                return None;
+            }
+            let gw = u32::from_str_radix(gw, 16).ok()?;
+            // RTF_GATEWAY.
+            let gw = (flags & 0x2 != 0).then(|| Ipv4Addr::from(gw.swap_bytes()));
+            let metric: u32 = f.get(6).and_then(|m| m.parse().ok()).unwrap_or(0);
+            Some((metric, iface.to_string(), gw))
+        })
+        .min_by_key(|(metric, _, _)| *metric)
+        .map(|(_, iface, gw)| (iface, gw))
 }
 
-/// Whether `/proc/net/ipv6_route` has a usable default route (not the
-/// loopback reject entries every kernel has).
-pub fn parse_route6(text: &str) -> bool {
-    text.lines().any(|l| {
-        let f: Vec<&str> = l.split_whitespace().collect();
-        let Some(flags) = f.get(8).and_then(|v| u32::from_str_radix(v, 16).ok()) else {
-            return false;
-        };
-        f.first() == Some(&"00000000000000000000000000000000")
-            && f.get(1) == Some(&"00")
-            && f.get(9) != Some(&"lo")
-            // RTF_UP, not RTF_REJECT.
-            && flags & 0x1 != 0
-            && flags & 0x200 == 0
-    })
+/// The IPv6 default route from `/proc/net/ipv6_route` (not the loopback
+/// reject entries every kernel has): interface and gateway.
+pub fn parse_route6(text: &str) -> Option<(String, Option<Ipv6Addr>)> {
+    text.lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            let flags = u32::from_str_radix(f.get(8)?, 16).ok()?;
+            let iface = *f.get(9)?;
+            if f.first() != Some(&"00000000000000000000000000000000")
+                || f.get(1) != Some(&"00")
+                || iface == "lo"
+                // RTF_UP, not RTF_REJECT.
+                || flags & 0x1 == 0
+                || flags & 0x200 != 0
+            {
+                return None;
+            }
+            let metric = u32::from_str_radix(f.get(5)?, 16).ok()?;
+            let gw = u128::from_str_radix(f.get(4)?, 16)
+                .ok()
+                .filter(|g| *g != 0)
+                .map(Ipv6Addr::from);
+            Some((metric, iface.to_string(), gw))
+        })
+        .min_by_key(|(metric, _, _)| *metric)
+        .map(|(_, iface, gw)| (iface, gw))
+}
+
+/// The way out, from both tables: IPv4's when there is one, else IPv6's.
+pub fn route(
+    v4: Option<(String, Option<Ipv4Addr>)>,
+    v6: Option<(String, Option<Ipv6Addr>)>,
+) -> Option<Route> {
+    let ipv6 = v6.is_some();
+    let words = |g: Option<String>| g.unwrap_or_default();
+    match (v4, v6) {
+        (Some((iface, gw)), _) => Some(Route {
+            iface,
+            gateway: words(gw.map(|g| g.to_string())),
+            ipv4: true,
+            ipv6,
+        }),
+        (None, Some((iface, gw))) => Some(Route {
+            iface,
+            gateway: words(gw.map(|g| g.to_string())),
+            ipv4: false,
+            ipv6,
+        }),
+        (None, None) => None,
+    }
 }
 
 /// Sends one ICMP echo on an unprivileged ping socket and returns the round
@@ -161,19 +207,18 @@ pub fn ping(_addr: IpAddr) -> Option<f32> {
 }
 
 /// Resolves a name through the system resolver, on its own thread so a hung
-/// resolver costs the deadline and no more.
-pub fn lookup(name: &str) -> Option<f32> {
+/// resolver costs the deadline and no more. The address and how long it took
+/// in milliseconds.
+pub fn lookup(name: &str) -> Option<(IpAddr, f32)> {
     let (tx, rx) = std::sync::mpsc::channel();
     let name = format!("{name}:443");
     let start = Instant::now();
     std::thread::spawn(move || {
-        let ok = name.to_socket_addrs().is_ok_and(|mut a| a.next().is_some());
-        let _ = tx.send(ok);
+        let at = name.to_socket_addrs().ok().and_then(|mut a| a.next());
+        let _ = tx.send(at);
     });
-    match rx.recv_timeout(DEADLINE) {
-        Ok(true) => Some(start.elapsed().as_secs_f32() * 1000.0),
-        _ => None,
-    }
+    let at = rx.recv_timeout(DEADLINE).ok()??;
+    Some((at.ip(), start.elapsed().as_secs_f32() * 1000.0))
 }
 
 /// What the probe thread knows, shared with the sampler.
@@ -191,6 +236,8 @@ struct Known {
 /// Folds one attempt into a probe's state: it fails only after two misses
 /// in a row.
 pub fn fold(prev: Option<&Reach>, target: &str, ms: Option<f32>) -> Reach {
+    // Another target (the café's router after home's) has its own record.
+    let prev = prev.filter(|p| p.target == target);
     let misses = match ms {
         Some(_) => 0,
         None => prev.map_or(0, |p| p.misses) + 1,
@@ -264,27 +311,46 @@ impl Prober {
 
 fn probe_loop(known: Arc<Mutex<Known>>, deep: Arc<AtomicBool>, plan: Arc<Mutex<Plan>>) {
     let mut last_deep = false;
+    // The last address `probe_host` resolved to, so DNS failing does not read
+    // as the internet failing.
+    let mut host_at: Option<(String, IpAddr)> = None;
     loop {
         let start = Instant::now();
         let plan_now = plan.lock().unwrap().clone();
-        let route = read("/proc/net/route").and_then(|t| parse_route(&t));
-        let v6 = read("/proc/net/ipv6_route").is_some_and(|t| parse_route6(&t));
-        let gw = route.as_ref().map(|(_, g)| *g);
-        let gw_ms = gw.and_then(|g| ping(IpAddr::V4(g)));
+        let v4 = read("/proc/net/route").and_then(|t| parse_route(&t));
+        let v6 = read("/proc/net/ipv6_route").and_then(|t| parse_route6(&t));
+        // A link-local IPv6 router needs its interface to be pinged; it is
+        // left unasked.
+        let gw = match (&v4, &v6) {
+            (Some((_, g)), _) => g.map(IpAddr::V4),
+            (None, Some((_, g))) => g.filter(|g| !g.is_unicast_link_local()).map(IpAddr::V6),
+            (None, None) => None,
+        };
+        let gw_ms = gw.and_then(ping);
         let outside = plan_now.internet.then(|| {
-            let host = plan_now.host.parse::<IpAddr>().ok();
-            (host.and_then(ping), lookup(&plan_now.name))
+            let host = match plan_now.host.parse::<IpAddr>() {
+                Ok(ip) => Some(ip),
+                Err(_) => {
+                    if let Some((ip, _)) = lookup(&plan_now.host) {
+                        host_at = Some((plan_now.host.clone(), ip));
+                    }
+                    host_at
+                        .as_ref()
+                        .filter(|(name, _)| *name == plan_now.host)
+                        .map(|(_, ip)| *ip)
+                }
+            };
+            (
+                host.and_then(ping),
+                lookup(&plan_now.name).map(|(_, ms)| ms),
+            )
         });
         let tailscale = super::tunnel::tailscale();
         {
             let mut k = known.lock().unwrap();
             k.done = true;
             k.tailscale = tailscale;
-            k.route = route.as_ref().map(|(iface, g)| Route {
-                iface: iface.clone(),
-                gateway: g.to_string(),
-                ipv6: v6,
-            });
+            k.route = route(v4, v6);
             k.gateway = gw.map(|g| fold(k.gateway.as_ref(), &g.to_string(), gw_ms));
             match outside {
                 Some((inet, dns)) => {
@@ -333,12 +399,59 @@ eno1\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0
     fn default_routes() {
         assert_eq!(
             parse_route(ROUTE),
-            Some(("eno1".to_string(), Ipv4Addr::new(192, 168, 1, 1)))
+            Some(("eno1".to_string(), Some(Ipv4Addr::new(192, 168, 1, 1))))
         );
         assert_eq!(parse_route("Iface\tDestination\n"), None);
-        assert!(!parse_route6(ROUTE6));
+        assert_eq!(parse_route6(ROUTE6), None);
         let with = format!("{ROUTE6}00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000001 00000000 00450003     eno1\n");
-        assert!(parse_route6(&with));
+        assert_eq!(
+            parse_route6(&with),
+            Some((
+                "eno1".to_string(),
+                Some("fe80::1".parse::<Ipv6Addr>().unwrap())
+            ))
+        );
+    }
+
+    // `ip route add default dev ppp0`, and a VPN's 0.0.0.0/1 beside a Wi-Fi
+    // default route with a worse metric than the wired one.
+    const ONLINK: &str =
+        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
+ppp0\t00000000\t00000000\t0001\t0\t0\t0\t00000000\t0\t0\t0
+";
+    const MANY: &str =
+        "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
+wg0\t00000000\t00000000\t0001\t0\t0\t0\t00000080\t0\t0\t0
+wlan0\t00000000\t0102A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
+eno1\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0
+";
+
+    #[test]
+    fn routes_without_a_gateway_or_without_ipv4_are_still_a_way_out() {
+        assert_eq!(parse_route(ONLINK), Some(("ppp0".to_string(), None)));
+        assert_eq!(
+            parse_route(MANY),
+            Some(("eno1".to_string(), Some(Ipv4Addr::new(192, 168, 1, 1))))
+        );
+        let r = route(parse_route(ONLINK), None).unwrap();
+        assert_eq!((r.gateway.as_str(), r.ipv4, r.ipv6), ("", true, false));
+        let only6 = route(
+            None,
+            Some(("eno1".into(), Some("fe80::1".parse().unwrap()))),
+        )
+        .unwrap();
+        assert_eq!(
+            (only6.gateway.as_str(), only6.ipv4, only6.ipv6),
+            ("fe80::1", false, true)
+        );
+        assert_eq!(route(None, None), None);
+    }
+
+    #[test]
+    fn another_target_starts_over() {
+        let home = fold(None, "192.168.1.1", Some(0.4));
+        let cafe = fold(Some(&home), "10.0.0.1", None);
+        assert!(!cafe.ever && cafe.misses == 1);
     }
 
     #[test]

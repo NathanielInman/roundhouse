@@ -695,12 +695,7 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
         (false, _) => format!("{} NOT ANSWERING", r.target),
     };
     let mut way = vec![match &n.route {
-        Some(r) => format!(
-            "route via {} on {}{}",
-            r.gateway,
-            r.iface,
-            if r.ipv6 { " (+IPv6)" } else { "" }
-        ),
+        Some(r) => format!("route {} ({})", r.text(), r.families()),
         None if !n.probed => "route not probed yet".into(),
         None => "no default route".into(),
     }];

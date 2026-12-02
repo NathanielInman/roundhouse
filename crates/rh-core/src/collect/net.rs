@@ -5,7 +5,7 @@
 //! never count and a renamed NIC needs no config.
 //!
 //! The public IP is opt-in (`network.public_ip`). It is fetched on a helper
-//! thread with one plain HTTP request, only while the drawer is open, at most
+//! thread with STUN, only while the drawer is open, at most
 //! once a minute, so a sample never waits on the network.
 
 use super::{push_hist, read, read_trim};
@@ -37,8 +37,26 @@ struct Counters {
 struct LinkState {
     prev: Option<(Instant, Counters)>,
     best_speed: Option<u32>,
+    /// When the link last had a speed, in wall time, which unlike `Instant`
+    /// goes on while the machine sleeps.
+    linked: Option<f64>,
     /// Error and flap increments with when they were seen.
     events: VecDeque<(Instant, u64, u64)>,
+}
+
+/// A link gone this long (unplugged, asleep) was moved: whatever it plugs
+/// into next has its own best speed. A cable renegotiating takes seconds.
+const MOVED_AFTER: f64 = 60.0;
+
+impl LinkState {
+    /// The link has speed `s` at `now` (Unix seconds).
+    fn link(&mut self, s: u32, now: f64) {
+        if self.linked.is_some_and(|t| now - t > MOVED_AFTER) {
+            self.best_speed = None;
+        }
+        self.linked = Some(now);
+        self.best_speed = Some(self.best_speed.map_or(s, |b| b.max(s)));
+    }
 }
 
 #[derive(Default)]
@@ -146,7 +164,7 @@ impl NetReader {
                 .map(|s| s as u32);
             let st = self.links.entry(name.clone()).or_default();
             if let Some(s) = speed {
-                st.best_speed = Some(st.best_speed.map_or(s, |b| b.max(s)));
+                st.link(s, crate::now());
             }
             let (mut rd, mut wr) = (0.0, 0.0);
             if let Some((t, p)) = st.prev {
@@ -300,6 +318,18 @@ pub fn rate(bps: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_link_has_a_new_best_speed() {
+        let mut l = LinkState::default();
+        l.link(2500, 0.0);
+        // Renegotiated down within seconds: a cable.
+        l.link(100, 10.0);
+        assert_eq!(l.best_speed, Some(2500));
+        // Unplugged over lunch, into a slower switch.
+        l.link(1000, 1000.0);
+        assert_eq!(l.best_speed, Some(1000));
+    }
 
     #[test]
     fn rates() {
