@@ -982,6 +982,7 @@ impl Drawer {
                     if want != self.built_tabs {
                         self.outdated.set(true);
                         if !self.visible.get() {
+                            self.outside.shutdown();
                             std::process::exit(0);
                         }
                     } else {
@@ -1111,6 +1112,7 @@ impl Drawer {
                 if !d.visible.get() {
                     d.window.set_visible(false);
                     if d.outdated.get() {
+                        d.outside.shutdown();
                         std::process::exit(0);
                     }
                 }
