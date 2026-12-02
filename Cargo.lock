@@ -699,7 +699,7 @@ dependencies = [
 
 [[package]]
 name = "rh"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "bar-anchor",
@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "rh-board"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-channel",
  "bar-anchor",
@@ -722,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "rh-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "bar-anchor",
