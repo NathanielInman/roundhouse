@@ -6,6 +6,7 @@
 
 use super::read_trim;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::Path;
 
 /// One tunnel interface: (name, kind, up).
@@ -98,6 +99,25 @@ pub fn addresses() -> HashMap<String, Vec<String>> {
 #[cfg(not(unix))]
 pub fn addresses() -> HashMap<String, Vec<String>> {
     HashMap::new()
+}
+
+/// The address internet traffic leaves from: the kernel's own route choice,
+/// which a split default (`0.0.0.0/1`) and WireGuard's policy routing both
+/// steer and `/proc/net/route` does not show. Connecting a UDP socket sends
+/// nothing; the targets are documentation addresses no VPN has behind it.
+pub fn source() -> Option<IpAddr> {
+    let from = |bind: &str, to: &str| {
+        let s = std::net::UdpSocket::bind(bind).ok()?;
+        s.connect(to).ok()?;
+        Some(s.local_addr().ok()?.ip())
+    };
+    from("0.0.0.0:0", "203.0.113.1:9").or_else(|| from("[::]:0", "[2001:db8::1]:9"))
+}
+
+/// Whether a tunnel with these addresses is the way out, given `source`.
+pub fn way_out(addresses: &[String], source: Option<IpAddr>) -> Option<bool> {
+    let source = source?.to_string();
+    (!addresses.is_empty()).then(|| addresses.contains(&source))
 }
 
 /// Tailscale's state from its local API reply to `GET /localapi/v0/status`.
@@ -222,6 +242,33 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_split_tunnel_is_not_the_way_out() {
+        // OpenVPN beside a wired LAN, as `ip addr` showed them.
+        let tun0 = ["100.96.8.124".to_string(), "fd:0:0:8120::40".to_string()];
+        let via = |ip: &str| way_out(&tun0, Some(ip.parse().unwrap()));
+        assert_eq!(via("192.168.1.55"), Some(false));
+        assert_eq!(via("100.96.8.124"), Some(true));
+        // No route out, or no address to compare: nobody knows.
+        assert_eq!(way_out(&tun0, None), None);
+        assert_eq!(way_out(&[], Some("192.168.1.55".parse().unwrap())), None);
+
+        let mut t = crate::model::Tunnel {
+            kind: "tun".into(),
+            up: true,
+            addresses: tun0.to_vec(),
+            way_out: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(t.text(), "VPN for its own networks only · 100.96.8.124");
+        t.way_out = Some(true);
+        assert_eq!(t.text(), "VPN, the way out · 100.96.8.124");
+        t.up = false;
+        assert_eq!(t.text(), "VPN · 100.96.8.124");
+        t.addresses.clear();
+        assert_eq!(t.text(), "tun");
     }
 
     #[test]

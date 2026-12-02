@@ -727,15 +727,15 @@ fn status(json: bool, show_ip: bool) -> Result<i32> {
     }
     for t in &n.tunnels {
         println!(
-            "{:<12}{} {}{}  {}",
+            "{:<12}{} {}  {}",
             "",
             t.name,
-            t.kind,
-            t.addresses
-                .first()
-                .map(|a| format!(" {a}"))
-                .unwrap_or_default(),
-            if t.up { "up" } else { "down" }
+            t.text(),
+            match (t.up, t.idle()) {
+                (false, _) => "down".to_string(),
+                (true, true) => "up, idle".to_string(),
+                (true, false) => format!("up  down {}  up {}", rate(t.down), rate(t.up_rate)),
+            }
         );
     }
     for l in &n.links {

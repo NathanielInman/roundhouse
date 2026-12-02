@@ -205,7 +205,13 @@ impl NetReader {
         }
         let addrs = super::tunnel::addresses();
         let mut tunnels = vec![];
-        for (name, kind, is_up) in super::tunnel::find(root) {
+        let found = super::tunnel::find(root);
+        let source = if found.is_empty() {
+            None
+        } else {
+            super::tunnel::source()
+        };
+        for (name, kind, is_up) in found {
             let stat = |f: &str| {
                 read_trim(root.join(&name).join("statistics").join(f))
                     .and_then(|v| v.parse::<u64>().ok())
@@ -221,8 +227,10 @@ impl NetReader {
                 }
             }
             self.tunnels.insert(name.clone(), (now, rx, tx));
+            let addresses = addrs.get(&name).cloned().unwrap_or_default();
             tunnels.push(crate::model::Tunnel {
-                addresses: addrs.get(&name).cloned().unwrap_or_default(),
+                way_out: super::tunnel::way_out(&addresses, source),
+                addresses,
                 name,
                 kind,
                 up: is_up,

@@ -432,14 +432,11 @@ fn path_rows(n: &rh_core::model::Network, show_ip: bool, units: &str) -> Vec<Row
         }
         rows.push(RowData {
             name: t.name.clone(),
-            detail: match t.addresses.first() {
-                Some(a) => format!("{} · {a}", t.kind),
-                None => t.kind.clone(),
-            },
-            right: if t.up {
-                both_ways(t.down, t.up_rate, units)
-            } else {
-                "down".into()
+            detail: t.text(),
+            right: match (t.up, t.idle()) {
+                (false, _) => "down".into(),
+                (true, true) => "idle".into(),
+                (true, false) => both_ways(t.down, t.up_rate, units),
             },
             right_class: if t.up { "" } else { "heads-up" },
             ..Default::default()

@@ -159,6 +159,38 @@ pub struct Tunnel {
     /// Bytes per second through the tunnel.
     pub down: f64,
     pub up_rate: f64,
+    /// Whether traffic to the internet leaves through it; false is a split
+    /// tunnel, with only its own networks behind it. `None` when the kernel
+    /// cannot say (no address, no route out).
+    #[serde(default)]
+    pub way_out: Option<bool>,
+}
+
+impl Tunnel {
+    /// "VPN for its own networks only · 100.96.8.124": what it is for, so a
+    /// quiet split tunnel does not read as the way out with no traffic.
+    pub fn text(&self) -> String {
+        // A tun with an address is somebody's VPN; one without may be a
+        // virtual machine's tap.
+        let kind = match self.kind.as_str() {
+            "tun" if !self.addresses.is_empty() => "VPN",
+            k => k,
+        };
+        let role = match self.way_out.filter(|_| self.up) {
+            Some(true) => ", the way out",
+            Some(false) => " for its own networks only",
+            None => "",
+        };
+        match self.addresses.first() {
+            Some(a) => format!("{kind}{role} · {a}"),
+            None => format!("{kind}{role}"),
+        }
+    }
+
+    /// Nothing is moving through it.
+    pub fn idle(&self) -> bool {
+        self.down < 1.0 && self.up_rate < 1.0
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
