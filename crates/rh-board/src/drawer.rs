@@ -1,8 +1,9 @@
 //! The drawer: header with the lamp, tabs, and one page per tab.
 
-use crate::widgets::{label, Cores, RowData, Rows, Tile};
+use crate::widgets::{label, status, Cores, RowData, Rows, Tile};
 use bar_anchor::drawer::{Close, Drawer, Opening, Options, Presence, ToggleAction};
 use bar_anchor::motion::{stagger, Motion, Spring};
+use bar_anchor::widgets::{set_status, Status};
 use bar_anchor::Anchor;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -21,9 +22,15 @@ pub enum Msg {
     Event(Event),
     /// The daemon went away; what is on screen is no longer news.
     Disconnected,
-    /// A watched stylesheet or the config changed.
-    Restyle,
+    /// The config changed.
+    Config,
+    /// A stylesheet changed. Styles load once, at startup.
+    Style,
 }
+
+/// Roundhouse's own widgets; the shared look (`bar_anchor::look`) styles the
+/// rest.
+const APP_CSS: &str = include_str!("style.css");
 
 const TABS: [(&str, &str); 4] = [
     ("machine", "Machine"),
@@ -105,6 +112,9 @@ pub struct Board {
     shell: Rc<Drawer>,
     /// The config asks for other tabs than these; exit once hidden.
     outdated: Cell<bool>,
+    /// A stylesheet changed since this drawer loaded it; exit once hidden,
+    /// so the next click starts a drawer with the new look.
+    restyled: Cell<bool>,
     snap: RefCell<Option<Snapshot>>,
     cfg: RefCell<Config>,
     lamp: gtk::Label,
@@ -194,7 +204,7 @@ fn cpu_rows(apps: &[rh_core::model::CpuApp], threads: usize) -> Vec<RowData> {
             meter_class: if a.gone {
                 ""
             } else if a.waiting.is_some() || a.capped {
-                "heads-up"
+                "caution"
             } else if a.yields {
                 "yield"
             } else {
@@ -211,9 +221,9 @@ const CPU_APPS_SHOWN: usize = 5;
 
 fn level_class(pct: f32, warn: f32, act: f32) -> &'static str {
     if pct >= act {
-        "act"
+        "stop"
     } else if pct >= warn {
-        "heads-up"
+        "caution"
     } else {
         ""
     }
@@ -223,11 +233,11 @@ fn level_class(pct: f32, warn: f32, act: f32) -> &'static str {
 /// lamp says about it: a CPU boosting to its limit for a second is not red.
 fn set_temp(w: &gtk::Label, temp: Option<f32>, limit: TempLimit, level: Level) {
     w.set_label(&temp.map(|t| limit.show(t)).unwrap_or_default());
-    for c in ["calm", "heads-up", "act"] {
-        w.remove_css_class(c);
+    for s in Status::ALL {
+        w.remove_css_class(s.class());
     }
     if temp.is_some() {
-        w.add_css_class(level.as_str());
+        w.add_css_class(status(level).class());
     }
 }
 
@@ -249,9 +259,9 @@ fn port_rows(ports: &[rh_core::model::Port]) -> Vec<RowData> {
                 (None, _) => format!("uid {}", p.uid),
             };
             let (right, class) = match p.exposure.as_str() {
-                "all" => ("every interface".to_string(), "heads-up"),
+                "all" => ("every interface".to_string(), "caution"),
                 "address" => (p.addr.clone(), ""),
-                _ => ("this machine".to_string(), "calm"),
+                _ => ("this machine".to_string(), "go"),
             };
             RowData {
                 name: format!(":{}{}", p.port, if p.proto == "udp" { " udp" } else { "" }),
@@ -343,7 +353,7 @@ fn app_rows(s: &Snapshot, units: &str, limit: usize) -> Vec<RowData> {
             name: "Not counted".into(),
             detail: "UDP and QUIC, or connections that closed".into(),
             right: both_ways((n.down - down).max(0.0), (n.up - up).max(0.0), units),
-            right_class: "calm",
+            right_class: "go",
             ..Default::default()
         });
     }
@@ -356,10 +366,10 @@ fn path_rows(n: &rh_core::model::Network, show_ip: bool, units: &str) -> Vec<Row
     let mut rows = vec![];
     let hop = |name: &str, r: &rh_core::model::Reach, detail: String| {
         let (right, class) = match (r.ok, r.ms) {
-            (true, Some(ms)) => (format!("{ms:.1} ms"), "calm"),
+            (true, Some(ms)) => (format!("{ms:.1} ms"), "go"),
             (true, None) => ("waiting".to_string(), ""),
             (false, _) if !r.ever => ("does not answer ping".to_string(), ""),
-            (false, _) => ("not answering".to_string(), "act"),
+            (false, _) => ("not answering".to_string(), "stop"),
         };
         RowData {
             name: name.into(),
@@ -386,7 +396,7 @@ fn path_rows(n: &rh_core::model::Network, show_ip: bool, units: &str) -> Vec<Row
         None => rows.push(RowData {
             name: "Route".into(),
             detail: "no default route".into(),
-            right_class: "heads-up",
+            right_class: "caution",
             right: "nothing can leave".into(),
             ..Default::default()
         }),
@@ -420,8 +430,8 @@ fn path_rows(n: &rh_core::model::Network, show_ip: bool, units: &str) -> Vec<Row
             },
             right: format!("{} of {} peers online", t.peers_online, t.peers),
             right_class: match t.state.as_str() {
-                "Running" if t.online => "calm",
-                "NeedsLogin" => "heads-up",
+                "Running" if t.online => "go",
+                "NeedsLogin" => "caution",
                 _ => "",
             },
             ..Default::default()
@@ -440,7 +450,7 @@ fn path_rows(n: &rh_core::model::Network, show_ip: bool, units: &str) -> Vec<Row
                 (true, true) => "idle".into(),
                 (true, false) => both_ways(t.down, t.up_rate, units),
             },
-            right_class: if t.up { "" } else { "heads-up" },
+            right_class: if t.up { "" } else { "caution" },
             ..Default::default()
         });
     }
@@ -492,7 +502,7 @@ fn audio_rows(a: &rh_core::model::Audio) -> Vec<RowData> {
         let mut class = "";
         if g.xruns_minute > 0 {
             right.push_str(&format!(" · {} dropouts/min", g.xruns_minute));
-            class = "heads-up";
+            class = "caution";
         }
         rows.push(RowData {
             name: "PipeWire".into(),
@@ -554,16 +564,17 @@ impl Board {
         let (cfg, _) = Config::load();
 
         // ---- header
-        let lamp = label("\u{25cf}", &["lamp", "calm"]);
-        let host = label("", &["host"]);
+        let lamp = label("\u{25cf}", &["lamp", "go"]);
+        let host = label("", &["brand"]);
         let sub = label("", &["sub"]);
         let who = gtk::Box::new(gtk::Orientation::Vertical, 0);
         who.append(&host);
         who.append(&sub);
         who.set_hexpand(true);
-        let chip = label("calm", &["chip", "calm"]);
+        let chip = label("calm", &["chip", "go"]);
         chip.set_valign(gtk::Align::Center);
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        header.add_css_class("header");
         header.append(&lamp);
         header.append(&who);
         header.append(&chip);
@@ -592,7 +603,7 @@ impl Board {
             tabs.push((id.clone(), b));
         }
 
-        let notice = label("", &["notice"]);
+        let notice = label("", &["notice", "error"]);
         notice.set_wrap(true);
         notice.set_visible(false);
 
@@ -774,7 +785,7 @@ impl Board {
         scroller.set_child(Some(&stack));
         scroller.set_vexpand(true);
 
-        let foot = label("", &["foot"]);
+        let foot = label("", &["footer"]);
 
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 10);
         panel.add_css_class("panel");
@@ -794,7 +805,13 @@ impl Board {
                 ..Options::new("roundhouse", "Roundhouse")
             },
         );
-        shell.window().add_css_class("roundhouse");
+        bar_anchor::look::install(
+            shell.window(),
+            "roundhouse",
+            APP_CSS,
+            Some(rh_core::paths::style_file()),
+        );
+        bar_anchor::look::set_font(cfg.theme.font.as_deref());
         // The daemon samples faster and collects more while the drawer is
         // open.
         shell.set_presence(Presence::new(|visible| {
@@ -806,6 +823,7 @@ impl Board {
             me: RefCell::new(std::rc::Weak::new()),
             shell,
             outdated: Cell::new(false),
+            restyled: Cell::new(false),
             snap: RefCell::new(None),
             cfg: RefCell::new(cfg),
             lamp,
@@ -837,12 +855,12 @@ impl Board {
                     d.machine.reason_order.borrow_mut().clear();
                 }
             });
-            // Other tabs make another drawer; the daemon starts it on the
-            // next click.
+            // Other tabs or another look make another drawer; the daemon
+            // starts it on the next click.
             let w = Rc::downgrade(&d);
             d.shell.on_hidden(move || {
                 if let Some(d) = w.upgrade() {
-                    if d.outdated.get() {
+                    if d.outdated.get() || d.restyled.get() {
                         d.shell.exit(0);
                     }
                 }
@@ -942,9 +960,15 @@ impl Board {
             // The daemon is restarting or was upgraded; it starts the new
             // drawer the next time one is asked for.
             Msg::Event(Event::Quit) => self.shell.exit(0),
-            Msg::Restyle => {
-                crate::linux::apply_styles();
+            Msg::Style => {
+                self.restyled.set(true);
+                if !self.shell.is_open() {
+                    self.shell.exit(0);
+                }
+            }
+            Msg::Config => {
                 let (cfg, err) = Config::load_over(&self.cfg.borrow());
+                bar_anchor::look::set_font(cfg.theme.font.as_deref());
                 self.shell
                     .set_geometry(cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
                 // The tabs are built once: a drawer with other tabs is a new
@@ -1071,10 +1095,8 @@ impl Board {
         let Some(s) = snap.as_ref() else {
             self.host.set_label("Roundhouse");
             self.sub.set_label("waiting for the daemon");
-            for c in ["calm", "heads-up", "act"] {
-                self.lamp.remove_css_class(c);
-                self.chip.remove_css_class(c);
-            }
+            set_status(&self.lamp, Status::Idle);
+            set_status(&self.chip, Status::Idle);
             self.chip.set_label("offline");
             self.foot
                 .set_label("These numbers are from before the daemon stopped");
@@ -1086,13 +1108,8 @@ impl Board {
         let kernel = s.host.kernel.split('-').next().unwrap_or(&s.host.kernel);
         self.sub
             .set_label(&format!("up {} · linux {kernel}", duration(s.host.uptime)));
-        let level = s.lamp.level.as_str();
-        for c in ["calm", "heads-up", "act"] {
-            self.lamp.remove_css_class(c);
-            self.chip.remove_css_class(c);
-        }
-        self.lamp.add_css_class(level);
-        self.chip.add_css_class(level);
+        set_status(&self.lamp, status(s.lamp.level));
+        set_status(&self.chip, status(s.lamp.level));
         let n = s.lamp.reasons.len();
         self.chip.set_label(&match s.lamp.level {
             _ if s.lamp.blind => "unknown".to_string(),
@@ -1183,11 +1200,11 @@ impl Board {
                 }
             }
         }
-        for c in ["heads-up", "act"] {
+        for c in ["caution", "stop"] {
             p.verdict.remove_css_class(c);
         }
         if s.lamp.level != Level::Calm {
-            p.verdict.add_css_class(s.lamp.level.as_str());
+            p.verdict.add_css_class(status(s.lamp.level).class());
         }
         p.verdict
             .set_visible(!s.lamp.reasons.is_empty() || !s.lamp.acked.is_empty());
@@ -1345,7 +1362,7 @@ impl Board {
                     right,
                     meter: Some(meter),
                     meter_class: if a.cap.is_some() && class.is_empty() {
-                        "calm"
+                        "go"
                     } else {
                         class
                     },
@@ -1408,9 +1425,9 @@ impl Board {
                     name: l.name.clone(),
                     detail: detail.join(" · "),
                     right,
-                    right_class: if trouble { "heads-up" } else { "" },
+                    right_class: if trouble { "caution" } else { "" },
                     meter,
-                    meter_class: if trouble { "heads-up" } else { "calm" },
+                    meter_class: if trouble { "caution" } else { "go" },
                     ..Default::default()
                 }
             })
@@ -1444,22 +1461,22 @@ impl Board {
             .iter()
             .map(|h| {
                 let (right, class) = if h.auth_failed {
-                    ("bad token".to_string(), "act")
+                    ("bad token".to_string(), "stop")
                 } else if h.blind {
-                    ("blind".to_string(), "heads-up")
+                    ("blind".to_string(), "caution")
                 } else if h.stale {
-                    ("stale".to_string(), "heads-up")
+                    ("stale".to_string(), "caution")
                 } else if h.online {
                     let words = h
                         .reasons
                         .first()
                         .map(|r| r.text.clone())
                         .unwrap_or_else(|| "calm".into());
-                    (words, h.level.as_str())
+                    (words, status(h.level).class())
                 } else if h.ever && h.sleeps {
                     ("asleep or off".to_string(), "")
                 } else if h.ever || h.overdue {
-                    ("not answering".to_string(), "heads-up")
+                    ("not answering".to_string(), "caution")
                 } else {
                     ("never answered".to_string(), "")
                 };
@@ -1510,7 +1527,7 @@ impl Board {
                 (_, Some(temp)) => {
                     let limit = t.drive_temp(d.temp_limit);
                     let level = s.lamp.level_of(&format!("drive:{}", d.name));
-                    (limit.show(temp), level.as_str())
+                    (limit.show(temp), status(level).class())
                 }
                 _ => (String::new(), ""),
             };
@@ -1533,13 +1550,13 @@ impl Board {
                 };
                 let pct = f.used_pct();
                 let (right, right_class) = if f.turned_readonly {
-                    ("turned read-only".to_string(), "act")
+                    ("turned read-only".to_string(), "stop")
                 } else if f.stale {
-                    (f.stale_text(), "heads-up")
+                    (f.stale_text(), "caution")
                 } else if f.slow() {
                     (
                         format!("slow · {} / {} · {pct:.0}%", human(f.used), human(f.total)),
-                        "heads-up",
+                        "caution",
                     )
                 } else {
                     (
@@ -1559,7 +1576,7 @@ impl Board {
                     meter: Some(pct as f64 / 100.0),
                     meter_class: match s.lamp.level_of(&format!("fs:{}", f.mounts[0])) {
                         Level::Calm => "",
-                        l => l.as_str(),
+                        l => status(l).class(),
                     },
                     ..Default::default()
                 });

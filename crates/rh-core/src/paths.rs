@@ -99,7 +99,8 @@ pub fn config_file() -> PathBuf {
     config_dir().join("config.toml")
 }
 
-/// The user's stylesheet for the drawer, loaded over the theme.
+/// The user's stylesheet for Roundhouse's drawer, loaded over the shared
+/// drawer look and `~/.config/bar-anchor/style.css`.
 pub fn style_file() -> PathBuf {
     config_dir().join("style.css")
 }

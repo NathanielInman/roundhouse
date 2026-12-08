@@ -1391,25 +1391,6 @@ fn doctor_setup() -> Result<i32> {
         }
         None => check(None, "waybar config", "not found"),
     }
-    if cfg.theme.from == "waybar" {
-        match rh_core::waybar::load_theme() {
-            Some(t) => check(
-                Some(true),
-                "waybar theme",
-                &format!(
-                    "font {}, background {}, text {}",
-                    t.font.as_deref().unwrap_or("-"),
-                    t.background.as_deref().unwrap_or("-"),
-                    t.foreground.as_deref().unwrap_or("-")
-                ),
-            ),
-            None => check(
-                None,
-                "waybar theme",
-                "no style.css; using the built-in theme",
-            ),
-        }
-    }
     failed |= !doctor_board();
     let (s, _) = snapshot(false);
     check(

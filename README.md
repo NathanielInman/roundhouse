@@ -41,9 +41,9 @@ Roundhouse replaces.
   next to that limit (`58 / 95°C`), green while it is well under.
 - **It opens from the icon you clicked.** The drawer springs out of the bar on
   any edge, on whichever monitor you clicked.
-- **It looks like your bar.** Font, background, text and border colors come
-  from waybar's `style.css`. Edit the bar's stylesheet and the drawer follows
-  without a restart.
+- **It looks like the other drawers.** Roundhouse shares its colors, type
+  and widgets with the other bar drawers (Switchyard, Tannoy, Timetable and
+  the rest), so they read as one family.
 - **No config to start.** Disks, shares, GPUs and sensors are found on their
   own. An empty config file is a working setup.
 
@@ -175,9 +175,7 @@ pin = "none"          # a number beside the dot: cpu.temp, cpu, memory, gpu.temp
 namespace = "waybar"  # the bar's layer-shell namespace
 
 [theme]
-from = "waybar"       # or "none" for the built-in theme
-# accent = "#88c0d0"
-# font = "JetBrains Mono"
+# font = "JetBrains Mono"   # the drawer's font family
 
 [drawer]
 width = 460
@@ -224,9 +222,16 @@ cards = ["Yeti X"]    # only these cards start one (empty: any, webcams too)
 ```
 
 A typo costs only the key it is in: the rest of the file applies, and the
-bar's tooltip, the top of the drawer and `rh doctor` say what is wrong. `~/.config/roundhouse/style.css` overrides any part of the
-look; redefining one of the `@define-color rh_*` tokens in
-[style.css](crates/rh-board/src/style.css) recolors everything that uses it.
+bar's tooltip, the top of the drawer and `rh doctor` say what is wrong.
+
+The drawer's look is shared with the other bar drawers.
+`~/.config/bar-anchor/style.css` restyles all of them, and
+`~/.config/roundhouse/style.css` restyles Roundhouse's alone, over it;
+redefining one of the `@define-color ba_*` tokens (`ba_accent`, `ba_go`,
+`ba_caution`, `ba_stop` and the rest) recolors everything that uses it.
+Roundhouse's own widgets are in [style.css](crates/rh-board/src/style.css).
+A drawer that is closed when either file changes restarts with the new
+look on the next click; an open one, once it closes.
 
 ## When something does not work
 

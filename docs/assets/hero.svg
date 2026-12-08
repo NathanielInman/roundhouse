@@ -126,147 +126,146 @@ text { white-space: pre; }
 <text x="401.7" y="641.5" font-size="13" fill="#ebcb8b" font-weight="400" text-anchor="start">Lofi Rails · Night Shift</text>
 <g class="a" style="animation-name:k1,k2;transform-origin:624.9px 637.0px"><g transform="translate(394.9,84.0)">
 <g filter="url(#shadow)">
-<rect y="488" width="460" height="40" rx="16" fill="#282a2e" stroke="rgba(76,86,106,.55)"/>
-<rect width="460" height="40" rx="16" fill="#282a2e" stroke="rgba(76,86,106,.55)" class="a" style="animation-name:k3;animation-timing-function:ease-out"/>
-<g class="a" style="animation-name:k4;animation-timing-function:ease-out;transform-box:fill-box;transform-origin:center bottom"><rect y="20" width="460" height="488" fill="#282a2e"/>
-<path d="M0,20 V508 M460,20 V508" stroke="rgba(76,86,106,.55)"/></g>
+<rect y="488" width="460" height="40" rx="16" fill="#1e2024" stroke="#41464e"/>
+<rect width="460" height="40" rx="16" fill="#1e2024" stroke="#41464e" class="a" style="animation-name:k3;animation-timing-function:ease-out"/>
+<g class="a" style="animation-name:k4;animation-timing-function:ease-out;transform-box:fill-box;transform-origin:center bottom"><rect y="20" width="460" height="488" fill="#1e2024"/>
+<path d="M0,20 V508 M460,20 V508" stroke="#41464e"/></g>
 </g>
-<text x="14.0" y="511.0" font-size="10.5" fill="#7e8182" font-weight="400" text-anchor="start">1-4 tabs · Esc close · Arch Linux</text>
+<text x="14.0" y="511.0" font-size="10.5" fill="#9ea6b2" font-weight="400" text-anchor="start">1-4 tabs · Esc close · Arch Linux</text>
 <clipPath id="view"><rect width="460" height="490"/></clipPath>
 <clipPath id="sides"><rect x="12" width="436" height="528"/></clipPath>
 <g clip-path="url(#view)"><g class="a" style="animation-name:k3;animation-timing-function:ease-out">
 <circle cx="19" cy="29" r="5" fill="#a3be8c"/>
 <text x="34.0" y="33.0" font-size="14" fill="#c5c8c6" font-weight="700" text-anchor="start" letter-spacing="1">FROSTYARCH</text>
-<text x="34.0" y="49.0" font-size="11" fill="#7e8182" font-weight="400" text-anchor="start">up 2d 18h · linux 7.2.14</text>
+<text x="34.0" y="49.0" font-size="11" fill="#9ea6b2" font-weight="400" text-anchor="start">up 2d 18h · linux 7.2.14</text>
 <rect x="401.6" y="19" width="44.4" height="20" rx="10" fill="#a3be8c" fill-opacity=".14"/>
 <text x="423.8" y="33.0" font-size="11" fill="#a3be8c" font-weight="700" text-anchor="middle">calm</text>
-<rect x="14" y="58" width="432" height="30" rx="9" fill="#303236"/>
-<text x="69.5" y="77.5" font-size="12" fill="#7e8182" font-weight="700" text-anchor="middle">Machine</text>
-<text x="176.5" y="77.5" font-size="12" fill="#7e8182" font-weight="700" text-anchor="middle">Storage</text>
-<text x="283.5" y="77.5" font-size="12" fill="#7e8182" font-weight="700" text-anchor="middle">Network</text>
-<text x="390.5" y="77.5" font-size="12" fill="#7e8182" font-weight="700" text-anchor="middle">Ports</text>
+<text x="69.5" y="77.5" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="middle">Machine</text>
+<text x="176.5" y="77.5" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="middle">Storage</text>
+<text x="283.5" y="77.5" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="middle">Network</text>
+<text x="390.5" y="77.5" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="middle">Ports</text>
 <g class="a" style="animation-name:k5;" opacity="1">
-<rect x="17.0" y="61" width="105.0" height="24" rx="7" fill="#88c0d0"/>
-<text x="69.5" y="77.5" font-size="12" fill="#1a1b1e" font-weight="700" text-anchor="middle">Machine</text>
+<rect x="17.0" y="61" width="105.0" height="24" rx="8" fill="#33373d"/>
+<text x="69.5" y="77.5" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="middle">Machine</text>
 </g>
 <g class="a" style="animation-name:k6;" opacity="0">
-<rect x="231.0" y="61" width="105.0" height="24" rx="7" fill="#88c0d0"/>
-<text x="283.5" y="77.5" font-size="12" fill="#1a1b1e" font-weight="700" text-anchor="middle">Network</text>
+<rect x="231.0" y="61" width="105.0" height="24" rx="8" fill="#33373d"/>
+<text x="283.5" y="77.5" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="middle">Network</text>
 </g>
 <g class="a" style="animation-name:k7;" opacity="0">
-<rect x="124.0" y="61" width="105.0" height="24" rx="7" fill="#88c0d0"/>
-<text x="176.5" y="77.5" font-size="12" fill="#1a1b1e" font-weight="700" text-anchor="middle">Storage</text>
+<rect x="124.0" y="61" width="105.0" height="24" rx="8" fill="#33373d"/>
+<text x="176.5" y="77.5" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="middle">Storage</text>
 </g>
 <g clip-path="url(#sides)">
 <g class="a" style="animation-name:k12;animation-timing-function:cubic-bezier(.3,0,.2,1)">
 <clipPath id="rh-machine"><rect x="12" y="98" width="436" height="392"/></clipPath>
 <g clip-path="url(#rh-machine)"><g class="a" style="animation-name:k8;animation-timing-function:cubic-bezier(.2,.7,.2,1)">
 <g class="a" style="animation-name:k13;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="14.0" y="98.0" width="212.0" height="86.0" rx="10" fill="#303236" stroke="#3b3d40"/>
+<rect x="14.0" y="98.0" width="212.0" height="86.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
 <text x="216.0" y="117.0" font-size="10" fill="#a3be8c" font-weight="700" text-anchor="end" letter-spacing="1">64 / 95°C</text>
-<text x="24.0" y="117.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">CPU · RYZEN 7 98…</text>
+<text x="24.0" y="117.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">CPU · RYZEN 7 98…</text>
 <text x="24.0" y="143.0" font-size="20" fill="#c5c8c6" font-weight="700" text-anchor="start">38</text>
-<text x="53.0" y="143.0" font-size="11" fill="#7e8182" font-weight="400" text-anchor="start">% · 5.1 GHz</text>
+<text x="53.0" y="143.0" font-size="11" fill="#9ea6b2" font-weight="400" text-anchor="start">% · 5.1 GHz</text>
 <path d="M24.0,176.0 L24.0,167.9 28.9,168.4 33.8,167.3 38.8,165.3 43.7,165.9 48.6,167.2 53.5,165.8 58.5,164.2 63.4,164.7 68.3,167.2 73.2,167.9 78.2,167.8 83.1,169.5 88.0,170.6 92.9,171.8 97.8,169.7 102.8,167.8 107.7,167.1 112.6,167.1 117.5,166.7 122.5,166.7 127.4,168.8 132.3,166.9 137.2,167.1 142.2,166.6 147.1,167.1 152.0,167.3 156.9,165.6 161.8,166.1 166.8,164.2 171.7,164.8 176.6,167.0 181.5,166.6 186.5,167.0 191.4,165.9 196.3,165.2 201.2,165.7 206.2,165.0 211.1,164.2 216.0,162.5 L216.0,176.0 Z" fill="#88c0d0" fill-opacity=".16" class="a" style="animation-name:k11;"/>
 <polyline points="24.0,167.9 28.9,168.4 33.8,167.3 38.8,165.3 43.7,165.9 48.6,167.2 53.5,165.8 58.5,164.2 63.4,164.7 68.3,167.2 73.2,167.9 78.2,167.8 83.1,169.5 88.0,170.6 92.9,171.8 97.8,169.7 102.8,167.8 107.7,167.1 112.6,167.1 117.5,166.7 122.5,166.7 127.4,168.8 132.3,166.9 137.2,167.1 142.2,166.6 147.1,167.1 152.0,167.3 156.9,165.6 161.8,166.1 166.8,164.2 171.7,164.8 176.6,167.0 181.5,166.6 186.5,167.0 191.4,165.9 196.3,165.2 201.2,165.7 206.2,165.0 211.1,164.2 216.0,162.5" fill="none" stroke="#88c0d0" stroke-width="1.4" stroke-linejoin="round" pathLength="100" stroke-dasharray="100" class="a" style="animation-name:k10;animation-timing-function:ease-out"/>
 <circle cx="214.5" cy="162.5" r="2" fill="#88c0d0" class="a" style="animation-name:k11;"/>
 </g>
 <g class="a" style="animation-name:k14;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="234.0" y="98.0" width="212.0" height="86.0" rx="10" fill="#303236" stroke="#3b3d40"/>
+<rect x="234.0" y="98.0" width="212.0" height="86.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
 <text x="436.0" y="117.0" font-size="10" fill="#a3be8c" font-weight="700" text-anchor="end" letter-spacing="1">41 / 95°C</text>
-<text x="244.0" y="117.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">GPU · RTX 3080</text>
+<text x="244.0" y="117.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">GPU · RTX 3080</text>
 <text x="244.0" y="143.0" font-size="20" fill="#c5c8c6" font-weight="700" text-anchor="start">8</text>
-<text x="261.0" y="143.0" font-size="11" fill="#7e8182" font-weight="400" text-anchor="start">% · 2.1 G / 10 G</text>
+<text x="261.0" y="143.0" font-size="11" fill="#9ea6b2" font-weight="400" text-anchor="start">% · 2.1 G / 10 G</text>
 <path d="M244.0,176.0 L244.0,174.2 248.9,173.4 253.8,173.7 258.8,172.7 263.7,172.7 268.6,171.9 273.5,173.2 278.5,173.5 283.4,173.8 288.3,174.1 293.2,174.9 298.2,174.0 303.1,174.3 308.0,173.5 312.9,173.6 317.8,174.1 322.8,174.5 327.7,175.3 332.6,175.5 337.5,175.5 342.5,174.5 347.4,173.9 352.3,174.9 357.2,174.2 362.2,173.2 367.1,173.1 372.0,173.3 376.9,174.4 381.8,174.5 386.8,173.3 391.7,173.0 396.6,172.1 401.5,173.2 406.5,172.5 411.4,171.6 416.3,172.9 421.2,172.4 426.2,171.8 431.1,172.6 436.0,173.6 L436.0,176.0 Z" fill="#88c0d0" fill-opacity=".16" class="a" style="animation-name:k11;"/>
 <polyline points="244.0,174.2 248.9,173.4 253.8,173.7 258.8,172.7 263.7,172.7 268.6,171.9 273.5,173.2 278.5,173.5 283.4,173.8 288.3,174.1 293.2,174.9 298.2,174.0 303.1,174.3 308.0,173.5 312.9,173.6 317.8,174.1 322.8,174.5 327.7,175.3 332.6,175.5 337.5,175.5 342.5,174.5 347.4,173.9 352.3,174.9 357.2,174.2 362.2,173.2 367.1,173.1 372.0,173.3 376.9,174.4 381.8,174.5 386.8,173.3 391.7,173.0 396.6,172.1 401.5,173.2 406.5,172.5 411.4,171.6 416.3,172.9 421.2,172.4 426.2,171.8 431.1,172.6 436.0,173.6" fill="none" stroke="#88c0d0" stroke-width="1.4" stroke-linejoin="round" pathLength="100" stroke-dasharray="100" class="a" style="animation-name:k10;animation-timing-function:ease-out"/>
 <circle cx="434.5" cy="173.6" r="2" fill="#88c0d0" class="a" style="animation-name:k11;"/>
 </g>
 <g class="a" style="animation-name:k15;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="14.0" y="192.0" width="212.0" height="86.0" rx="10" fill="#303236" stroke="#3b3d40"/>
-<text x="216.0" y="211.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="end" letter-spacing="1">SWAP 0 B</text>
-<text x="24.0" y="211.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">MEMORY</text>
+<rect x="14.0" y="192.0" width="212.0" height="86.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
+<text x="216.0" y="211.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="end" letter-spacing="1">SWAP 0 B</text>
+<text x="24.0" y="211.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">MEMORY</text>
 <text x="24.0" y="237.0" font-size="20" fill="#c5c8c6" font-weight="700" text-anchor="start">21G</text>
-<text x="65.0" y="237.0" font-size="11" fill="#7e8182" font-weight="400" text-anchor="start">/ 60 G</text>
+<text x="65.0" y="237.0" font-size="11" fill="#9ea6b2" font-weight="400" text-anchor="start">/ 60 G</text>
 <path d="M24.0,270.0 L24.0,261.6 28.9,261.7 33.8,261.6 38.8,261.5 43.7,261.6 48.6,261.5 53.5,261.6 58.5,261.6 63.4,261.6 68.3,261.6 73.2,261.6 78.2,261.7 83.1,261.6 88.0,261.5 92.9,261.6 97.8,261.4 102.8,261.6 107.7,261.6 112.6,261.7 117.5,261.9 122.5,261.7 127.4,261.7 132.3,261.5 137.2,261.5 142.2,261.5 147.1,261.4 152.0,261.4 156.9,261.5 161.8,261.5 166.8,261.6 171.7,261.6 176.6,261.6 181.5,261.5 186.5,261.3 191.4,261.4 196.3,261.3 201.2,261.3 206.2,261.3 211.1,261.4 216.0,261.6 L216.0,270.0 Z" fill="#88c0d0" fill-opacity=".16" class="a" style="animation-name:k11;"/>
 <polyline points="24.0,261.6 28.9,261.7 33.8,261.6 38.8,261.5 43.7,261.6 48.6,261.5 53.5,261.6 58.5,261.6 63.4,261.6 68.3,261.6 73.2,261.6 78.2,261.7 83.1,261.6 88.0,261.5 92.9,261.6 97.8,261.4 102.8,261.6 107.7,261.6 112.6,261.7 117.5,261.9 122.5,261.7 127.4,261.7 132.3,261.5 137.2,261.5 142.2,261.5 147.1,261.4 152.0,261.4 156.9,261.5 161.8,261.5 166.8,261.6 171.7,261.6 176.6,261.6 181.5,261.5 186.5,261.3 191.4,261.4 196.3,261.3 201.2,261.3 206.2,261.3 211.1,261.4 216.0,261.6" fill="none" stroke="#88c0d0" stroke-width="1.4" stroke-linejoin="round" pathLength="100" stroke-dasharray="100" class="a" style="animation-name:k10;animation-timing-function:ease-out"/>
 <circle cx="214.5" cy="261.6" r="2" fill="#88c0d0" class="a" style="animation-name:k11;"/>
 </g>
 <g class="a" style="animation-name:k16;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="234.0" y="192.0" width="212.0" height="86.0" rx="10" fill="#303236" stroke="#3b3d40"/>
-<text x="436.0" y="211.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="end" letter-spacing="1">SOME · 10 S</text>
-<text x="244.0" y="211.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">PRESSURE</text>
+<rect x="234.0" y="192.0" width="212.0" height="86.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
+<text x="436.0" y="211.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="end" letter-spacing="1">SOME · 10 S</text>
+<text x="244.0" y="211.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">PRESSURE</text>
 <text x="244.0" y="237.0" font-size="20" fill="#c5c8c6" font-weight="700" text-anchor="start">0.0</text>
-<text x="285.0" y="237.0" font-size="11" fill="#7e8182" font-weight="400" text-anchor="start">mem · cpu 1.8 · io 0.3</text>
+<text x="285.0" y="237.0" font-size="11" fill="#9ea6b2" font-weight="400" text-anchor="start">mem · cpu 1.8 · io 0.3</text>
 </g>
 <g class="a" style="animation-name:k17;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="14.0" y="286.0" width="432.0" height="102.0" rx="10" fill="#303236" stroke="#3b3d40"/>
-<text x="436.0" y="305.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="end" letter-spacing="1"></text>
-<text x="24.0" y="305.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">NETWORK · ENO1</text>
+<rect x="14.0" y="286.0" width="432.0" height="102.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
+<text x="436.0" y="305.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="end" letter-spacing="1"></text>
+<text x="24.0" y="305.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">NETWORK · ENO1</text>
 <text x="24.0" y="331.0" font-size="20" fill="#c5c8c6" font-weight="700" text-anchor="start">↓ 1.2 MB/s</text>
-<text x="149.0" y="331.0" font-size="11" fill="#7e8182" font-weight="400" text-anchor="start">↑ 84 kB/s</text>
+<text x="149.0" y="331.0" font-size="11" fill="#9ea6b2" font-weight="400" text-anchor="start">↑ 84 kB/s</text>
 <path d="M24.0,364.0 L24.0,358.4 31.0,361.2 38.0,363.5 44.9,363.5 51.9,363.5 58.9,363.3 65.9,362.0 72.9,363.4 79.9,363.4 86.8,363.5 93.8,363.5 100.8,361.6 107.8,363.3 114.8,363.5 121.8,363.5 128.7,362.2 135.7,361.9 142.7,359.1 149.7,359.3 156.7,356.5 163.7,354.3 170.6,354.0 177.6,355.0 184.6,356.3 191.6,353.5 198.6,352.7 205.6,350.2 212.5,352.6 219.5,355.1 226.5,357.6 233.5,355.7 240.5,352.7 247.5,354.6 254.4,353.0 261.4,350.8 268.4,348.9 275.4,348.7 282.4,347.6 289.4,347.2 296.3,345.0 303.3,343.5 310.3,346.9 317.3,346.5 324.3,345.6 331.3,347.2 338.2,347.4 345.2,345.8 352.2,349.3 359.2,346.8 366.2,346.0 373.2,345.8 380.1,348.6 387.1,349.5 394.1,351.7 401.1,351.5 408.1,352.2 415.1,353.8 422.0,353.3 429.0,355.7 436.0,358.5 L436.0,364.0 Z" fill="#88c0d0" fill-opacity=".16" class="a" style="animation-name:k11;"/>
 <polyline points="24.0,358.4 31.0,361.2 38.0,363.5 44.9,363.5 51.9,363.5 58.9,363.3 65.9,362.0 72.9,363.4 79.9,363.4 86.8,363.5 93.8,363.5 100.8,361.6 107.8,363.3 114.8,363.5 121.8,363.5 128.7,362.2 135.7,361.9 142.7,359.1 149.7,359.3 156.7,356.5 163.7,354.3 170.6,354.0 177.6,355.0 184.6,356.3 191.6,353.5 198.6,352.7 205.6,350.2 212.5,352.6 219.5,355.1 226.5,357.6 233.5,355.7 240.5,352.7 247.5,354.6 254.4,353.0 261.4,350.8 268.4,348.9 275.4,348.7 282.4,347.6 289.4,347.2 296.3,345.0 303.3,343.5 310.3,346.9 317.3,346.5 324.3,345.6 331.3,347.2 338.2,347.4 345.2,345.8 352.2,349.3 359.2,346.8 366.2,346.0 373.2,345.8 380.1,348.6 387.1,349.5 394.1,351.7 401.1,351.5 408.1,352.2 415.1,353.8 422.0,353.3 429.0,355.7 436.0,358.5" fill="none" stroke="#88c0d0" stroke-width="1.4" stroke-linejoin="round" pathLength="100" stroke-dasharray="100" class="a" style="animation-name:k10;animation-timing-function:ease-out"/>
 <circle cx="434.5" cy="358.5" r="2" fill="#88c0d0" class="a" style="animation-name:k11;"/>
-<text x="24.0" y="380.0" font-size="10.5" fill="#7e8182" font-weight="400" text-anchor="start">Chrome 940 kB/s · npm 310 kB/s · Slack 2 kB/s</text>
+<text x="24.0" y="380.0" font-size="10.5" fill="#9ea6b2" font-weight="400" text-anchor="start">Chrome 940 kB/s · npm 310 kB/s · Slack 2 kB/s</text>
 </g>
 <g class="a" style="animation-name:k18;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<text x="16.0" y="406.0" font-size="10.5" fill="#7e8182" font-weight="400" text-anchor="start" letter-spacing="0.4">FANS · CPU 1180 RPM · RTX 3080 38%</text>
+<text x="16.0" y="406.0" font-size="10.5" fill="#9ea6b2" font-weight="400" text-anchor="start" letter-spacing="0.4">FANS · CPU 1180 RPM · RTX 3080 38%</text>
 </g>
 <g class="a" style="animation-name:k19;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="14.0" y="416.0" width="432.0" height="101.0" rx="10" fill="#303236" stroke="#3b3d40"/>
-<text x="24.0" y="435.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">AUDIO</text>
+<rect x="14.0" y="416.0" width="432.0" height="101.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
+<text x="24.0" y="435.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">AUDIO</text>
 <g>
 <text x="24.0" y="456.0" font-size="12" fill="#c5c8c6" font-weight="700" text-anchor="start">PipeWire</text>
-<text x="89.6" y="456.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">Arctis Nova Pro</text>
-<text x="436.0" y="456.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">1024 @ 48 kHz · 21.3 ms · DSP 4%</text>
+<text x="89.6" y="456.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">Arctis Nova Pro</text>
+<text x="436.0" y="456.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">1024 @ 48 kHz · 21.3 ms · DSP 4%</text>
 </g>
 <g>
 <text x="24.0" y="479.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Arctis Nova Pro</text>
-<text x="140.0" y="479.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">playing · Spotify</text>
-<text x="436.0" y="479.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">48 kHz · S24_3LE · 2 ch</text>
+<text x="140.0" y="479.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">playing · Spotify</text>
+<text x="436.0" y="479.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">48 kHz · S24_3LE · 2 ch</text>
 </g>
 <g>
 <text x="24.0" y="502.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">MIDI</text>
-<text x="60.8" y="502.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">Arturia KeyStep 37</text>
+<text x="60.8" y="502.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">Arturia KeyStep 37</text>
 </g>
 </g>
 <g class="a" style="animation-name:k20;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="14.0" y="525.0" width="432.0" height="177.0" rx="10" fill="#303236" stroke="#3b3d40"/>
-<text x="24.0" y="544.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">MEMORY BY APP</text>
-<text x="436.0" y="544.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="end" letter-spacing="1">NOT BY PID</text>
+<rect x="14.0" y="525.0" width="432.0" height="177.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
+<text x="24.0" y="544.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">MEMORY BY APP</text>
+<text x="436.0" y="544.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="end" letter-spacing="1">NOT BY PID</text>
 <g>
 <text x="24.0" y="565.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Chrome</text>
-<text x="75.2" y="565.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">40 procs</text>
-<text x="436.0" y="565.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">7.6 G</text>
-<rect x="24.0" y="571.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="75.2" y="565.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">40 procs</text>
+<text x="436.0" y="565.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">7.6 G</text>
+<rect x="24.0" y="571.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="571.0" width="52.2" height="4" rx="2" fill="#88c0d0"/>
 </g>
 <g>
 <text x="24.0" y="594.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">storefront</text>
-<text x="104.0" y="594.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">lowprio scope</text>
-<text x="436.0" y="594.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">3.1 G / 16 G</text>
-<rect x="24.0" y="600.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="104.0" y="594.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">lowprio scope</text>
+<text x="436.0" y="594.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">3.1 G / 16 G</text>
+<rect x="24.0" y="600.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="600.0" width="78.3" height="4" rx="2" fill="#a3be8c"/>
 </g>
 <g>
 <text x="24.0" y="623.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">T3Code</text>
-<text x="75.2" y="623.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">14 procs</text>
-<text x="436.0" y="623.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">1.5 G</text>
-<rect x="24.0" y="629.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="75.2" y="623.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">14 procs</text>
+<text x="436.0" y="623.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">1.5 G</text>
+<rect x="24.0" y="629.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="629.0" width="10.3" height="4" rx="2" fill="#88c0d0"/>
 </g>
 <g>
 <text x="24.0" y="652.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Slack</text>
-<text x="68.0" y="652.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">9 procs</text>
-<text x="436.0" y="652.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">820 M</text>
-<rect x="24.0" y="658.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="68.0" y="652.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">9 procs</text>
+<text x="436.0" y="652.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">820 M</text>
+<rect x="24.0" y="658.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="658.0" width="5.5" height="4" rx="2" fill="#88c0d0"/>
 </g>
 <g>
 <text x="24.0" y="681.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Spotify</text>
-<text x="82.4" y="681.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">6 procs</text>
-<text x="436.0" y="681.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">410 M</text>
-<rect x="24.0" y="687.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="82.4" y="681.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">6 procs</text>
+<text x="436.0" y="681.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">410 M</text>
+<rect x="24.0" y="687.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="687.0" width="3.0" height="4" rx="2" fill="#88c0d0"/>
 </g>
 </g>
@@ -277,80 +276,80 @@ text { white-space: pre; }
 <clipPath id="rh-network"><rect x="12" y="98" width="436" height="392"/></clipPath>
 <g clip-path="url(#rh-network)">
 <g class="a" style="animation-name:k22;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="14.0" y="98.0" width="432.0" height="179.0" rx="10" fill="#303236" stroke="#3b3d40"/>
-<text x="24.0" y="117.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">WAY OUT</text>
+<rect x="14.0" y="98.0" width="432.0" height="179.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
+<text x="24.0" y="117.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">WAY OUT</text>
 <g>
 <text x="24.0" y="138.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Route</text>
-<text x="68.0" y="138.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">via 192.168.1.1 on eno1</text>
-<text x="436.0" y="138.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">IPv4 only</text>
+<text x="68.0" y="138.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">via 192.168.1.1 on eno1</text>
+<text x="436.0" y="138.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">IPv4 only</text>
 </g>
 <g>
 <text x="24.0" y="161.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Router</text>
-<text x="75.2" y="161.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">192.168.1.1</text>
+<text x="75.2" y="161.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">192.168.1.1</text>
 <text x="436.0" y="161.0" font-size="12" fill="#a3be8c" font-weight="400" text-anchor="end">0.2 ms</text>
 </g>
 <g>
 <text x="24.0" y="184.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Internet</text>
-<text x="89.6" y="184.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">1.1.1.1</text>
+<text x="89.6" y="184.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">1.1.1.1</text>
 <text x="436.0" y="184.0" font-size="12" fill="#a3be8c" font-weight="400" text-anchor="end">11.8 ms</text>
 </g>
 <g>
 <text x="24.0" y="207.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">DNS</text>
-<text x="53.6" y="207.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">looks up example.com</text>
+<text x="53.6" y="207.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">looks up example.com</text>
 <text x="436.0" y="207.0" font-size="12" fill="#a3be8c" font-weight="400" text-anchor="end">14.0 ms</text>
 </g>
 <g>
 <text x="24.0" y="230.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Public IP</text>
-<text x="96.8" y="230.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">hidden</text>
-<text x="436.0" y="230.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">NAT keeps ports</text>
+<text x="96.8" y="230.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">hidden</text>
+<text x="436.0" y="230.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">NAT keeps ports</text>
 </g>
-<rect x="24.0" y="241.0" width="412.0" height="28.0" rx="10" fill="#303236" stroke="#3b3d40"/>
+<rect x="24.0" y="241.0" width="412.0" height="28.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
 <text x="34.0" y="259.5" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Show public IP</text>
 </g>
 <g class="a" style="animation-name:k23;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="14.0" y="285.0" width="432.0" height="61.0" rx="10" fill="#303236" stroke="#3b3d40"/>
-<text x="24.0" y="304.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">LINKS</text>
+<rect x="14.0" y="285.0" width="432.0" height="61.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
+<text x="24.0" y="304.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">LINKS</text>
 <g>
 <text x="24.0" y="325.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">eno1</text>
-<text x="60.8" y="325.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">2.5 Gb/s</text>
-<text x="436.0" y="325.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">↓ 1.2 MB/s ↑ 84 kB/s</text>
-<rect x="24.0" y="331.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="60.8" y="325.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">2.5 Gb/s</text>
+<text x="436.0" y="325.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">↓ 1.2 MB/s ↑ 84 kB/s</text>
+<rect x="24.0" y="331.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="331.0" width="3.0" height="4" rx="2" fill="#a3be8c"/>
 </g>
 </g>
 <g class="a" style="animation-name:k24;animation-timing-function:cubic-bezier(.2,.8,.2,1)">
-<rect x="14.0" y="354.0" width="432.0" height="124.0" rx="10" fill="#303236" stroke="#3b3d40"/>
-<text x="24.0" y="373.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">APPS</text>
-<text x="436.0" y="373.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="end" letter-spacing="1">TCP · BY APP</text>
+<rect x="14.0" y="354.0" width="432.0" height="124.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
+<text x="24.0" y="373.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">APPS</text>
+<text x="436.0" y="373.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="end" letter-spacing="1">TCP · BY APP</text>
 <g>
 <text x="24.0" y="394.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Chrome</text>
-<text x="75.2" y="394.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">192.0.2.14:443, 192.0.2.80:4…</text>
-<text x="436.0" y="394.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">↓ 940 kB/s ↑ 12 kB/s</text>
+<text x="75.2" y="394.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">192.0.2.14:443, 192.0.2.80:4…</text>
+<text x="436.0" y="394.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">↓ 940 kB/s ↑ 12 kB/s</text>
 </g>
 <g>
 <text x="24.0" y="417.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start"></text>
 </g>
 <g>
 <text x="24.0" y="440.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">Slack</text>
-<text x="68.0" y="440.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">203.0.113.9:443 +2</text>
-<text x="436.0" y="440.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">3 TCP</text>
+<text x="68.0" y="440.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">203.0.113.9:443 +2</text>
+<text x="436.0" y="440.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">3 TCP</text>
 </g>
 <g>
 <text x="24.0" y="463.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">ssh</text>
-<text x="53.6" y="463.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">192.168.1.51:22</text>
-<text x="436.0" y="463.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">1 TCP</text>
+<text x="53.6" y="463.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">192.168.1.51:22</text>
+<text x="436.0" y="463.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">1 TCP</text>
 </g>
 <g class="a" style="animation-name:k25;">
 <g>
 <text x="24.0" y="417.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">npm</text>
-<text x="53.6" y="417.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">198.51.100.7:443 +3</text>
-<text x="436.0" y="417.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">↓ 310 kB/s ↑ 4 kB/s</text>
+<text x="53.6" y="417.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">198.51.100.7:443 +3</text>
+<text x="436.0" y="417.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">↓ 310 kB/s ↑ 4 kB/s</text>
 </g>
 </g>
 <g class="a" style="animation-name:k26;" opacity="0">
 <g>
 <text x="24.0" y="417.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">npm</text>
-<text x="53.6" y="417.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">closed</text>
+<text x="53.6" y="417.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">closed</text>
 </g>
 </g>
 </g>
@@ -360,66 +359,66 @@ text { white-space: pre; }
 <clipPath id="rh-storage"><rect x="12" y="98" width="436" height="392"/></clipPath>
 <g clip-path="url(#rh-storage)">
 <g>
-<rect x="14.0" y="98.0" width="432.0" height="316.0" rx="10" fill="#303236" stroke="#3b3d40"/>
-<text x="24.0" y="117.0" font-size="10" fill="#7e8182" font-weight="700" text-anchor="start" letter-spacing="1">DISKS AND SHARES</text>
+<rect x="14.0" y="98.0" width="432.0" height="316.0" rx="11" fill="#2a2d32" stroke="#2a2d32"/>
+<text x="24.0" y="117.0" font-size="10" fill="#9ea6b2" font-weight="700" text-anchor="start" letter-spacing="1">DISKS AND SHARES</text>
 <g>
 <text x="24.0" y="138.0" font-size="12" fill="#c5c8c6" font-weight="700" text-anchor="start">Sabrent</text>
-<text x="82.4" y="138.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">nvme0n1</text>
+<text x="82.4" y="138.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">nvme0n1</text>
 <text x="436.0" y="138.0" font-size="12" fill="#a3be8c" font-weight="400" text-anchor="end">41 / 75°C</text>
 </g>
 <g>
 <text x="24.0" y="161.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">/ +1</text>
-<text x="60.8" y="161.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">btrfs</text>
-<text x="436.0" y="161.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">143 G / 1.9 T · 8%</text>
-<rect x="24.0" y="167.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="60.8" y="161.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">btrfs</text>
+<text x="436.0" y="161.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">143 G / 1.9 T · 8%</text>
+<rect x="24.0" y="167.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="167.0" width="33.0" height="4" rx="2" fill="#88c0d0" class="a" style="animation-name:k27;transform-box:fill-box;transform-origin:left center;animation-delay:0.04s;animation-timing-function:cubic-bezier(.2,.8,.2,1)"/>
 </g>
 <g>
 <text x="24.0" y="190.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">/boot</text>
-<text x="68.0" y="190.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">vfat</text>
-<text x="436.0" y="190.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">237 M / 2.0 G · 12%</text>
-<rect x="24.0" y="196.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="68.0" y="190.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">vfat</text>
+<text x="436.0" y="190.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">237 M / 2.0 G · 12%</text>
+<rect x="24.0" y="196.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="196.0" width="49.4" height="4" rx="2" fill="#88c0d0" class="a" style="animation-name:k27;transform-box:fill-box;transform-origin:left center;animation-delay:0.08s;animation-timing-function:cubic-bezier(.2,.8,.2,1)"/>
 </g>
 <g>
 <text x="24.0" y="225.0" font-size="12" fill="#c5c8c6" font-weight="700" text-anchor="start">Samsung SSD 990 PRO 2TB</text>
-<text x="197.6" y="225.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">nvme1n1</text>
+<text x="197.6" y="225.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">nvme1n1</text>
 <text x="436.0" y="225.0" font-size="12" fill="#a3be8c" font-weight="400" text-anchor="end">48 / 82°C</text>
 </g>
 <g>
 <text x="24.0" y="248.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">~/Sites +1</text>
-<text x="104.0" y="248.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">btrfs</text>
-<text x="436.0" y="248.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">1.3 T / 1.8 T · 72%</text>
-<rect x="24.0" y="254.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="104.0" y="248.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">btrfs</text>
+<text x="436.0" y="248.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">1.3 T / 1.8 T · 72%</text>
+<rect x="24.0" y="254.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="254.0" width="296.6" height="4" rx="2" fill="#88c0d0" class="a" style="animation-name:k27;transform-box:fill-box;transform-origin:left center;animation-delay:0.16s;animation-timing-function:cubic-bezier(.2,.8,.2,1)"/>
 </g>
 <g>
 <text x="24.0" y="283.0" font-size="12" fill="#c5c8c6" font-weight="700" text-anchor="start">Samsung SSD 990 PRO 2TB</text>
-<text x="197.6" y="283.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">nvme2n1</text>
+<text x="197.6" y="283.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">nvme2n1</text>
 <text x="436.0" y="283.0" font-size="12" fill="#a3be8c" font-weight="400" text-anchor="end">46 / 82°C</text>
 </g>
 <g>
 <text x="24.0" y="306.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">/scratch +1</text>
-<text x="111.2" y="306.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">ext4</text>
-<text x="436.0" y="306.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">322 G / 1.8 T · 18%</text>
-<rect x="24.0" y="312.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="111.2" y="306.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">ext4</text>
+<text x="436.0" y="306.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">322 G / 1.8 T · 18%</text>
+<rect x="24.0" y="312.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="312.0" width="74.2" height="4" rx="2" fill="#88c0d0" class="a" style="animation-name:k27;transform-box:fill-box;transform-origin:left center;animation-delay:0.24s;animation-timing-function:cubic-bezier(.2,.8,.2,1)"/>
 </g>
 <g>
 <text x="24.0" y="341.0" font-size="12" fill="#c5c8c6" font-weight="700" text-anchor="start">nas · media</text>
-<text x="111.2" y="341.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">network share</text>
+<text x="111.2" y="341.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">network share</text>
 </g>
 <g>
 <text x="24.0" y="364.0" font-size="12" fill="#c5c8c6" font-weight="400" text-anchor="start">~/Media</text>
-<text x="82.4" y="364.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">cifs · 1 ms</text>
-<text x="436.0" y="364.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">4.1 T / 6.6 T · 62%</text>
-<rect x="24.0" y="370.0" width="412.0" height="4" rx="2" fill="#3b3d40"/>
+<text x="82.4" y="364.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">cifs · 1 ms</text>
+<text x="436.0" y="364.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">4.1 T / 6.6 T · 62%</text>
+<rect x="24.0" y="370.0" width="412.0" height="4" rx="2" fill="#3a3e45"/>
 <rect x="24.0" y="370.0" width="255.4" height="4" rx="2" fill="#88c0d0" class="a" style="animation-name:k27;transform-box:fill-box;transform-origin:left center;animation-delay:0.32s;animation-timing-function:cubic-bezier(.2,.8,.2,1)"/>
 </g>
 <g>
 <text x="24.0" y="399.0" font-size="12" fill="#c5c8c6" font-weight="700" text-anchor="start">backup</text>
-<text x="75.2" y="399.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="start">automount</text>
-<text x="436.0" y="399.0" font-size="12" fill="#7e8182" font-weight="400" text-anchor="end">not mounted, not woken</text>
+<text x="75.2" y="399.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="start">automount</text>
+<text x="436.0" y="399.0" font-size="12" fill="#9ea6b2" font-weight="400" text-anchor="end">not mounted, not woken</text>
 </g>
 </g>
 </g>
@@ -433,7 +432,7 @@ text { white-space: pre; }
 <circle class="a ripple" style="animation-name:k35,k36;transform-box:fill-box;transform-origin:center" opacity="0" cx="230.0" cy="250.0" r="18" fill="none" stroke="#88c0d0" stroke-width="2.5"/>
 <g id="cursor" class="a" style="animation-name:k37;animation-timing-function:cubic-bezier(.45,0,.25,1)" transform="translate(247,326)">
 <path d="M0,0 L0,22 L6,17 L10,26 L14,24 L10,15 L18,15 Z" fill="#eceff4" stroke="#1d2024" stroke-width="1.4" stroke-linejoin="round"/>
-<g class="a" style="animation-name:k38;" opacity="0"><rect x="22" y="14" width="58" height="22" rx="6" fill="#282a2e" stroke="rgba(76,86,106,.55)"/>
+<g class="a" style="animation-name:k38;" opacity="0"><rect x="22" y="14" width="58" height="22" rx="6" fill="#1e2024" stroke="#41464e"/>
 <text x="51.0" y="29.0" font-size="11.5" fill="#c5c8c6" font-weight="400" text-anchor="middle">scroll</text>
 </g></g>
 </g></svg>

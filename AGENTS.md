@@ -25,7 +25,7 @@ needs gtk4-layer-shell; `.github/scripts/gtk4-layer-shell.sh` is how CI gets
 it.
 
 Parsers are pure functions over text and are tested against real output
-(`/proc/stat`, mountinfo, waybar CSS and JSONC, compositor replies). Add a
+(`/proc/stat`, mountinfo, waybar JSONC, compositor replies). Add a
 test with a real sample when you touch one.
 
 `crates/rh/tests/daemon.rs` drives a real daemon in a throwaway directory,

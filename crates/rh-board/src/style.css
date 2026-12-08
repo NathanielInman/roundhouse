@@ -1,171 +1,104 @@
-/* Sizes of type are in pt so the desktop's text scaling applies; text colors
-   are at least 5:1 on the panel. */
+/* Roundhouse's own widgets. The panel, header, tabs, notice, footer, badges
+   and scrollbars are the shared drawer look (bar-anchor's look.css), and
+   the colors are its @ba_ tokens, so every drawer looks alike.
 
-/* Roundhouse drawer default theme. With theme.from = "waybar" the bar's own
-   colors and font replace these tokens. Override anything in
-   ~/.config/roundhouse/style.css; redefining an @define-color token recolors
-   everything that uses it. */
+   Override anything for every drawer in ~/.config/bar-anchor/style.css, or
+   for Roundhouse alone in ~/.config/roundhouse/style.css. Redefining an
+   @define-color ba_ token recolors everything that uses it.
 
-@define-color rh_panel rgba(30, 32, 36, 0.97);
-@define-color rh_well #15171a;
-@define-color rh_border #41464e;
-@define-color rh_fg #c5c8c6;
-@define-color rh_dim #898f99;
-@define-color rh_tile rgba(255, 255, 255, 0.035);
-@define-color rh_tile_border rgba(255, 255, 255, 0.07);
-@define-color rh_tile_hover #33373d;
-@define-color rh_accent #88c0d0;
-@define-color rh_calm #a3be8c;
-@define-color rh_heads_up #ebcb8b;
-@define-color rh_act #c97a82;
+   Sizes of type are in pt so the desktop's text scaling applies. */
 
-window.roundhouse {
-  background: transparent;
-  color: @rh_fg;
-  font-family: monospace;
-  font-size: 9.75pt;
-}
-window.roundhouse * { font-family: inherit; }
-
-.panel {
-  background: @rh_panel;
-  border: 1px solid @rh_border;
-  border-radius: 16px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.35);
-  padding: 14px;
-}
-
-.dim { color: @rh_dim; }
 .num { font-feature-settings: "tnum"; }
 
-/* ---- header ---- */
-.host { font-weight: bold; letter-spacing: 1px; }
-.sub { color: @rh_dim; font-size: 8.25pt; }
-.chip {
-  font-size: 8.25pt;
-  font-weight: bold;
-  padding: 2px 9px;
-  border-radius: 999px;
-}
-.chip.calm { color: @rh_calm; background: alpha(@rh_calm, 0.13); }
-.chip.heads-up { color: @rh_heads_up; background: alpha(@rh_heads_up, 0.14); }
-.chip.act { color: @rh_act; background: alpha(@rh_act, 0.16); }
-.lamp.calm { color: @rh_calm; }
-.lamp.heads-up { color: @rh_heads_up; }
-.lamp.act { color: @rh_act; }
-
-/* ---- tabs ---- */
-.tabs {
-  background: @rh_tile;
-  border-radius: 9px;
-  padding: 3px;
-}
-.tabs button {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  color: @rh_dim;
-  padding: 4px 0;
-  border-radius: 7px;
-  min-height: 0;
-  font-weight: bold;
-  transition: background-color 200ms, color 200ms;
-}
-.tabs button:hover { color: @rh_fg; }
-.tabs button.active { background: @rh_accent; color: @rh_well; }
-
-/* ---- verdict ---- */
+/* ---- verdict: the reasons behind the lamp ---- */
 .verdict {
   border-radius: 10px;
   padding: 8px 10px;
 }
-.verdict.heads-up { background: alpha(@rh_heads_up, 0.09); border: 1px solid alpha(@rh_heads_up, 0.3); }
-.verdict.act { background: alpha(@rh_act, 0.1); border: 1px solid alpha(@rh_act, 0.35); }
+.verdict.caution { background: alpha(@ba_caution, 0.09); border: 1px solid alpha(@ba_caution, 0.3); }
+.verdict.stop { background: alpha(@ba_stop, 0.1); border: 1px solid alpha(@ba_stop, 0.35); }
 .verdict button {
   background: transparent;
   border: none;
   box-shadow: none;
   padding: 2px 0;
   min-height: 0;
-  color: @rh_fg;
+  color: @ba_fg;
 }
-.verdict button:hover { color: @rh_accent; }
-.verdict button.ack { color: @rh_dim; font-size: 7.875pt; }
-.verdict button.ack:hover { color: @rh_accent; }
-.verdict .acked button { color: @rh_dim; }
-
-.notice { color: @rh_heads_up; font-size: 8.25pt; }
+.verdict button:hover { color: @ba_accent; }
+.verdict button.ack { color: @ba_dim; font-size: 7.875pt; }
+.verdict button.ack:hover { color: @ba_accent; }
+.verdict .acked button { color: @ba_dim; }
 
 /* ---- tiles and cards ---- */
-.tile, .card {
-  background: @rh_tile;
-  border: 1px solid @rh_tile_border;
-  border-radius: 10px;
+.card {
+  background: @ba_tile;
+  border: 1px solid transparent;
+  border-radius: 11px;
   padding: 9px 10px;
 }
 .t-label {
-  color: @rh_dim;
+  color: @ba_dim;
   font-size: 7.5pt;
   font-weight: bold;
   letter-spacing: 1px;
 }
-.t-label.calm { color: @rh_calm; }
-.t-label.heads-up { color: @rh_heads_up; }
-.t-label.act { color: @rh_act; }
+.t-label.go { color: @ba_go; }
+.t-label.caution { color: @ba_caution; }
+.t-label.stop { color: @ba_stop; }
 .t-val { font-size: 15pt; font-weight: bold; }
-.t-unit { color: @rh_dim; font-size: 8.25pt; }
-.spark { color: @rh_accent; }
-.cores { color: @rh_accent; margin-top: 4px; }
+.t-unit { color: @ba_dim; font-size: 8.25pt; }
+.spark { color: @ba_accent; }
+.cores { color: @ba_accent; margin-top: 4px; }
 
-/* ---- rows ---- */
+/* ---- rows, inside a card ---- */
 .row { padding: 4px 0; }
 .row.head { padding-top: 8px; }
 .row.head > box > label:first-child { font-weight: bold; }
-.row .detail { color: @rh_dim; }
-.row .right { color: @rh_dim; }
-.row .right.calm { color: @rh_calm; }
-.row .right.heads-up { color: @rh_heads_up; }
-.row .right.act { color: @rh_act; }
+.row .detail { color: @ba_dim; }
+.row .right { color: @ba_dim; }
+.row .right.go { color: @ba_go; }
+.row .right.caution { color: @ba_caution; }
+.row .right.stop { color: @ba_stop; }
 .row.dim { opacity: 0.4; transition: opacity 400ms ease; }
 
 progressbar.meter > trough {
   min-height: 4px;
   border-radius: 2px;
-  background: @rh_tile_border;
+  background: @ba_track;
   border: none;
 }
 progressbar.meter > trough > progress {
   min-height: 4px;
   border-radius: 2px;
-  background: @rh_accent;
+  background: @ba_accent;
   border: none;
 }
-progressbar.meter.calm > trough > progress { background: @rh_calm; }
-progressbar.meter.heads-up > trough > progress { background: @rh_heads_up; }
-progressbar.meter.act > trough > progress { background: @rh_act; }
+progressbar.meter.go > trough > progress { background: @ba_go; }
+progressbar.meter.caution > trough > progress { background: @ba_caution; }
+progressbar.meter.stop > trough > progress { background: @ba_stop; }
 /* Work at idle weight or nice: real use that steps aside for you. */
 progressbar.meter.yield > trough > progress {
-  background-color: alpha(@rh_accent, 0.3);
-  background-image: repeating-linear-gradient(135deg, @rh_accent 0px, @rh_accent 2px, transparent 2px, transparent 4px);
+  background-color: alpha(@ba_accent, 0.3);
+  background-image: repeating-linear-gradient(135deg, @ba_accent 0px, @ba_accent 2px, transparent 2px, transparent 4px);
 }
 
 .line-button {
-  background: @rh_tile;
-  border: 1px solid @rh_tile_border;
-  border-radius: 10px;
-  color: @rh_fg;
+  background: @ba_tile;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: @ba_fg;
   padding: 7px 10px;
   box-shadow: none;
   font-weight: normal;
 }
-.line-button:hover { background: @rh_tile_hover; color: @rh_accent; }
+.line-button:hover { background: @ba_tile_hover; color: @ba_accent; }
 
-.foot { color: @rh_dim; font-size: 7.875pt; }
-.fans { color: @rh_dim; font-size: 7.875pt; letter-spacing: 0.04em; padding: 0 2px; }
-.talkers { color: @rh_dim; font-size: 7.875pt; margin-top: 2px; }
+.fans { color: @ba_dim; font-size: 7.875pt; letter-spacing: 0.04em; padding: 0 2px; }
+.talkers { color: @ba_dim; font-size: 7.875pt; margin-top: 2px; }
 
 /* A recording session: accent, not alarm. */
 .line-button.session {
-  border-color: alpha(@rh_accent, 0.45);
-  background: alpha(@rh_accent, 0.08);
+  border-color: alpha(@ba_accent, 0.45);
+  background: alpha(@ba_accent, 0.08);
 }

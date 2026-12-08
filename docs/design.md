@@ -15,8 +15,8 @@ The README is the tour; this is the spec.
 2. **Answers, not numbers.** Each tab answers one question ("why is it
    slow?", "where did my space go?"). Raw counters are there to back the
    answer up.
-3. **Zero setup.** Disks, shares, sensors and GPUs are discovered. The theme
-   comes from the bar.
+3. **Zero setup.** Disks, shares, sensors and GPUs are discovered. The look
+   is the one every bar drawer shares.
 4. **Cheap when closed.** The daemon never starts subprocesses and samples
    only the lamp's inputs while the drawer is hidden. It talks to the
    internet only when asked to (`network.public_ip`,
@@ -55,6 +55,7 @@ flowchart LR
 |---|---|---|
 | Config | `~/.config/roundhouse/config.toml` | `ROUNDHOUSE_CONFIG_DIR` |
 | User stylesheet | `~/.config/roundhouse/style.css` | `ROUNDHOUSE_CONFIG_DIR` |
+| Stylesheet for every drawer | `~/.config/bar-anchor/style.css` | `XDG_CONFIG_HOME` |
 | Logs | `~/.local/state/roundhouse/` | `ROUNDHOUSE_STATE_DIR` |
 | Socket | `$XDG_RUNTIME_DIR/roundhouse/rh.sock` | `ROUNDHOUSE_RUNTIME_DIR` |
 | Daemon lock | `$XDG_RUNTIME_DIR/roundhouse/daemon.lock` | `ROUNDHOUSE_RUNTIME_DIR` |
@@ -451,22 +452,26 @@ press is dropped unless it asks for another tab. Without Hyprland's Lua config
 (0.55), or with a touch screen, the surface takes the pointer everywhere: a
 click on its own monitor closes it and is spent.
 
-## Theme
+## Look
 
-With `theme.from = "waybar"` the drawer reads waybar's `style.css`: the first
-font family on `*` or `window#waybar`, the background and text color of
-`window#waybar`, the first border color on a module rule, the background of
-the first `:hover` rule, and every `@define-color` (an `accent` or `frost`
-color becomes the drawer's accent). From those it derives the panel, dim
-text, tile and border tokens. The lamp's colors are the bar's `critical`,
-`warning` and `good` (or `red`, `yellow`, `green`) when it names them, else
-the built-in ones; those and dim text are moved toward black or white until
-they read at 5:1 on the panel, so amber works on a light bar too. Type is
-sized in pt, which follows the desktop's text scaling. Layers, lowest first: built-in
-`style.css`, the bar-derived tokens, the user's `~/.config/roundhouse/style.css`.
-The drawer watches all three files and the config and restyles on change; a
-change of `drawer.tabs` has it exit once hidden, for the next click to start
-one with the new tabs.
+The drawer looks like the other bar drawers (Switchyard, Tannoy, Timetable
+and the rest): one palette, held to readable contrast by bar-anchor's
+tests, and one base stylesheet for the panel, header, tabs, notice line,
+footer, badges, meters and scrollbars (`bar_anchor::look`). Roundhouse's
+`style.css` styles only its own widgets (tiles, cards, rows, the verdict)
+with the palette's `@ba_` tokens. States map by meaning: calm is `go`,
+heads-up `caution`, act `stop`. Type is sized in pt, which follows the
+desktop's text scaling. `theme.font` sets the font family; `theme.from` and
+`theme.accent` are still read, so an old config is not an error, and do
+nothing.
+
+Layers, lowest first: the shared tokens and base stylesheet, Roundhouse's
+`style.css`, `~/.config/bar-anchor/style.css` (every drawer), then
+`~/.config/roundhouse/style.css`. Styles load when the drawer starts. The
+drawer watches both user stylesheets and the config: a stylesheet change has
+it exit once hidden, and so does a change of `drawer.tabs`, for the next
+click to start one with the new look or tabs. Other config changes (the
+font, the panel's size) apply at once.
 
 ## Other machines
 

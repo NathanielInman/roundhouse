@@ -1,9 +1,21 @@
 //! Small building blocks: metric tiles with sparklines, meter rows, and a
 //! row list that reuses its widgets between snapshots.
 
+use bar_anchor::widgets::Status;
 use gtk::prelude::*;
+use rh_core::model::Level;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// The shared look's state for a lamp level: its class colors a lamp, a
+/// chip, a meter or a line of text.
+pub fn status(level: Level) -> Status {
+    match level {
+        Level::Calm => Status::Go,
+        Level::HeadsUp => Status::Caution,
+        Level::Act => Status::Stop,
+    }
+}
 
 pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
     let l = gtk::Label::new(Some(text));
@@ -38,7 +50,7 @@ pub fn place(values: &[f32], times: &[f64]) -> Vec<(f64, f32)> {
 type SparkData = Rc<RefCell<(Vec<(f64, f32)>, f32)>>;
 
 /// A line chart with an area fill and an end dot, drawn in the widget's CSS
-/// `color`, so the theme picks it. Points sit by time, not by index.
+/// `color`, so the stylesheet picks it. Points sit by time, not by index.
 #[derive(Clone)]
 pub struct Spark {
     pub area: gtk::DrawingArea,
@@ -256,12 +268,12 @@ pub struct RowData {
     pub name: String,
     pub detail: String,
     pub right: String,
-    /// Severity class for the right-hand text: "", "calm", "heads-up" or
-    /// "act".
+    /// Severity class for the right-hand text: "", "go", "caution" or
+    /// "stop".
     pub right_class: &'static str,
     /// Meter fill 0..1; `None` hides the meter.
     pub meter: Option<f64>,
-    /// "", "calm", "heads-up", "act", or "yield" (hatched: work that steps
+    /// "", "go", "caution", "stop", or "yield" (hatched: work that steps
     /// aside).
     pub meter_class: &'static str,
     /// A group heading (a disk above its filesystems).
@@ -319,7 +331,7 @@ impl Row {
         self.right.set_label(&d.right);
         self.root
             .set_tooltip_text(Some(d.tip.as_str()).filter(|t| !t.is_empty()));
-        for c in ["calm", "heads-up", "act"] {
+        for c in ["go", "caution", "stop"] {
             self.right.remove_css_class(c);
         }
         if !d.right_class.is_empty() {
@@ -339,7 +351,7 @@ impl Row {
             Some(f) => {
                 self.meter.set_visible(true);
                 self.meter.set_fraction(f.clamp(0.0, 1.0));
-                for c in ["calm", "heads-up", "act", "yield"] {
+                for c in ["go", "caution", "stop", "yield"] {
                     self.meter.remove_css_class(c);
                 }
                 if !d.meter_class.is_empty() {

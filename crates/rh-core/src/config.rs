@@ -78,26 +78,18 @@ impl Default for BarConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeConfig {
-    /// `waybar` reads the bar's style.css for font and colors; `none` uses
-    /// the built-in theme.
+    /// Ignored. The drawer used to take its colors and font from waybar's
+    /// style.css; now every drawer shares one palette. Still read, so
+    /// a config that sets it is not an error.
     pub from: String,
-    /// Overrides the accent color (sparklines, selected tab).
+    /// Ignored, like `from`. `@define-color ba_accent` in a style.css
+    /// recolors the accent.
     pub accent: Option<String>,
-    /// Overrides the font family.
+    /// The drawer's font family.
     pub font: Option<String>,
-}
-
-impl Default for ThemeConfig {
-    fn default() -> Self {
-        ThemeConfig {
-            from: "waybar".into(),
-            accent: None,
-            font: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -307,7 +299,6 @@ pub struct SessionConfig {
 pub const TABS: [&str; 4] = ["machine", "storage", "network", "ports"];
 const PINS: [&str; 6] = ["none", "cpu", "cpu.temp", "memory", "gpu", "gpu.temp"];
 const UNITS: [&str; 2] = ["bytes", "bits"];
-const THEMES: [&str; 2] = ["waybar", "none"];
 
 /// What reading the config file found wrong, one line per problem.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -530,12 +521,6 @@ impl Config {
             &NetworkConfig::default().units,
             &UNITS,
         );
-        one_of(
-            "theme.from",
-            &mut self.theme.from,
-            &ThemeConfig::default().from,
-            &THEMES,
-        );
         if !self.drawer.tabs.is_empty() {
             let mut valid = Vec::with_capacity(self.drawer.tabs.len());
             for t in &self.drawer.tabs {
@@ -731,10 +716,19 @@ mod tests {
     #[test]
     fn values_that_mean_nothing_are_said() {
         let (_, p) = Config::read(
-            "[bar]\npin = \"cpu.tmp\"\n[network]\nunits = \"bitz\"\n[drawer]\ntabs = [\"machine\", \"foo\"]\n[theme]\nfrom = \"nonsense\"\n[lamp]\ndisk_warn = 99\ndisk_act = 50\n",
+            "[bar]\npin = \"cpu.tmp\"\n[network]\nunits = \"bitz\"\n[drawer]\ntabs = [\"machine\", \"foo\"]\n[lamp]\ndisk_warn = 99\ndisk_act = 50\n",
         );
-        assert_eq!(p.0.len(), 5, "{p:?}");
+        assert_eq!(p.0.len(), 4, "{p:?}");
         assert!(p.0[0].contains("`cpu.tmp` is not one of none, cpu"));
+    }
+
+    #[test]
+    fn ignored_theme_keys_still_parse() {
+        let (c, p) = Config::read(
+            "[theme]\nfrom = \"waybar\"\naccent = \"#88c0d0\"\nfont = \"JetBrains Mono\"\n",
+        );
+        assert_eq!(p.text(), None);
+        assert_eq!(c.unwrap().theme.font.as_deref(), Some("JetBrains Mono"));
     }
 
     #[test]
@@ -779,15 +773,14 @@ mod tests {
     #[test]
     fn invalid_enum_values_reset_to_defaults_and_bad_hosts_are_dropped() {
         let (c, p) = Config::read(
-            "[bar]\npin = \"bogus\"\n[theme]\nfrom = \"Waybar\"\n[drawer]\ntabs = [\"machine\", \"foo\"]\n[[remote.hosts]]\nname = \"\"\naddr = \"10.0.0.1\"\n[[remote.hosts]]\nname = \"a\"\naddr = \"10.0.0.2\"\n[[remote.hosts]]\nname = \"a\"\naddr = \"10.0.0.3\"\n",
+            "[bar]\npin = \"bogus\"\n[drawer]\ntabs = [\"machine\", \"foo\"]\n[[remote.hosts]]\nname = \"\"\naddr = \"10.0.0.1\"\n[[remote.hosts]]\nname = \"a\"\naddr = \"10.0.0.2\"\n[[remote.hosts]]\nname = \"a\"\naddr = \"10.0.0.3\"\n",
         );
         let c = c.unwrap();
         assert_eq!(c.bar.pin, "none");
-        assert_eq!(c.theme.from, "waybar");
         assert_eq!(c.drawer.tabs, vec!["machine".to_string()]);
         assert_eq!(c.remote.hosts.len(), 1);
         assert_eq!(c.remote.hosts[0].addr, "10.0.0.2");
-        assert!(p.0.len() >= 5, "{p:?}");
+        assert!(p.0.len() >= 4, "{p:?}");
     }
 
     #[test]

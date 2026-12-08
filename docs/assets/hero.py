@@ -33,13 +33,13 @@ HOVER, WS_ACTIVE = "rgba(129,161,193,.18)", "rgba(129,161,193,.26)"
 BAR_FG, BRIGHT, BAR_DIM = "#c5c8c6", "#d8dee9", "#616e88"
 FROST, GREEN, YELLOW, RED, PURPLE = "#88c0d0", "#a3be8c", "#ebcb8b", "#bf616a", "#b48ead"
 
-# The drawer's theme, as theme.from = "waybar" derives it from the bar: the
-# panel is the bar's hue, tiles and dim text are mixes of it and the bar's
-# foreground, the border is the pills' border, the accent is frost.
-PANEL, PANEL_LINE = "#282a2e", "rgba(76,86,106,.55)"
-TILE, TILE_LINE, WELL = "#303236", "#3b3d40", "#1a1b1e"
-FG, DIM = "#c5c8c6", "#7e8182"
-ACCENT, CALM, WARN, ACT = FROST, GREEN, YELLOW, RED
+# The drawer's colors: bar-anchor's palette, which every bar drawer shares
+# (the panel, its border, tiles, the active tab, a meter's track, text, and
+# go, caution and stop for the lamp's levels).
+PANEL, PANEL_LINE = "#1e2024", "#41464e"
+TILE, TILE_HOVER, TILE_LINE = "#2a2d32", "#33373d", "#3a3e45"
+FG, DIM = "#c5c8c6", "#9ea6b2"
+ACCENT, CALM, WARN, ACT = FROST, GREEN, YELLOW, "#ea858e"
 FONT = "JetBrains Mono, DejaVu Sans Mono, Menlo, Consolas, monospace"
 
 
@@ -197,7 +197,7 @@ def spark(add, x, y, w, h, values, vmax, fx, i):
     add(f'<circle cx="{ex - 1.5:.1f}" cy="{ey:.1f}" r="2" fill="{ACCENT}"{hook(fx, "fade", i)}/>')
 
 
-def box(add, x, y, w, h, fill=TILE, line=TILE_LINE, rx=10):
+def box(add, x, y, w, h, fill=TILE, line=TILE, rx=11):
     add(f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{rx}" fill="{fill}" stroke="{line}"/>')
 
 
@@ -294,9 +294,8 @@ def drawer_head(add, level="calm"):
     cw = adv(chip, 11) + 18
     add(f'<rect x="{DRAWER_W - P - cw:.1f}" y="19" width="{cw:.1f}" height="20" rx="10" fill="{color}" fill-opacity=".14"/>')
     add(t(DRAWER_W - P - cw / 2, 33, chip, 11, color, 700, "middle"))
-    add(f'<rect x="{P}" y="{TAB_Y}" width="{IW}" height="{TAB_H}" rx="9" fill="{TILE}"/>')
     for i, (_, name) in enumerate(TABS):
-        add(t(tab_x(i) + TAB_W / 2, TAB_Y + 19.5, name, 12, DIM, 700, "middle"))
+        add(t(tab_x(i) + TAB_W / 2, TAB_Y + 19.5, name, 12, DIM, 400, "middle"))
 
 
 def drawer_foot(add, h=DRAWER_H):
@@ -305,16 +304,16 @@ def drawer_foot(add, h=DRAWER_H):
 
 def drawer_frame(add, level="calm", h=DRAWER_H):
     """The panel at height h, its header and tab row, and the foot."""
-    add(f'<rect width="{DRAWER_W}" height="{h}" rx="16" fill="{PANEL}" fill-opacity=".97" stroke="{PANEL_LINE}" filter="url(#shadow)"/>')
+    add(f'<rect width="{DRAWER_W}" height="{h}" rx="16" fill="{PANEL}" fill-opacity=".96" stroke="{PANEL_LINE}" filter="url(#shadow)"/>')
     drawer_head(add, level)
     drawer_foot(add, h)
 
 
 def drawer_tab(add, tab):
-    """The active tab's highlight: an accent button with dark text."""
+    """The active tab's highlight: a raised button with plain text."""
     i = [tid for tid, _ in TABS].index(tab)
-    add(f'<rect x="{tab_x(i):.1f}" y="{TAB_Y + 3}" width="{TAB_W:.1f}" height="{TAB_H - 6}" rx="7" fill="{ACCENT}"/>')
-    add(t(tab_x(i) + TAB_W / 2, TAB_Y + 19.5, TABS[i][1], 12, WELL, 700, "middle"))
+    add(f'<rect x="{tab_x(i):.1f}" y="{TAB_Y + 3}" width="{TAB_W:.1f}" height="{TAB_H - 6}" rx="8" fill="{TILE_HOVER}"/>')
+    add(t(tab_x(i) + TAB_W / 2, TAB_Y + 19.5, TABS[i][1], 12, FG, 400, "middle"))
 
 
 def page_clip(add, clip):
