@@ -62,23 +62,13 @@
 .row .right.stop { color: @ba_stop; }
 .row.dim { opacity: 0.4; transition: opacity 400ms ease; }
 
-progressbar.meter > trough {
-  min-height: 4px;
-  border-radius: 2px;
-  background: @ba_track;
-  border: none;
-}
-progressbar.meter > trough > progress {
-  min-height: 4px;
-  border-radius: 2px;
-  background: @ba_accent;
-  border: none;
-}
-progressbar.meter.go > trough > progress { background: @ba_go; }
-progressbar.meter.caution > trough > progress { background: @ba_caution; }
-progressbar.meter.stop > trough > progress { background: @ba_stop; }
+/* A row's meter is the shared one (levelbar.meter), drawn thinner. The GTK
+   theme pads a level bar's block and gives it a least width, which would
+   make it a tall pill and show 1% as much as 7%. */
+.row levelbar.meter trough { min-height: 4px; }
+.row levelbar.meter block { min-height: 4px; min-width: 0; padding: 0; margin: 0; }
 /* Work at idle weight or nice: real use that steps aside for you. */
-progressbar.meter.yield > trough > progress {
+levelbar.meter.yield block.filled {
   background-color: alpha(@ba_accent, 0.3);
   background-image: repeating-linear-gradient(135deg, @ba_accent 0px, @ba_accent 2px, transparent 2px, transparent 4px);
 }

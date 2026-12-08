@@ -646,3 +646,9 @@ waybar once too.
 | <kbd>Tab</kbd>, <kbd>→</kbd>, <kbd>l</kbd> | Next tab |
 | <kbd>Shift</kbd>+<kbd>Tab</kbd>, <kbd>←</kbd>, <kbd>h</kbd> | Previous tab |
 | <kbd>Esc</kbd> | Close |
+
+These are the keys every bar drawer shares (`bar_anchor::keys`): Esc steps
+back, then closes; Tab, Shift+Tab and 1-9 switch tabs; letters never fire
+with Ctrl, Alt or Super held. The arrows, <kbd>h</kbd> and <kbd>l</kbd> are
+Roundhouse's own on top of them. Holding a key steps one tab, not one per
+repeat.

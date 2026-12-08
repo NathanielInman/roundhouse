@@ -1,7 +1,9 @@
-//! Small building blocks: metric tiles with sparklines, meter rows, and a
-//! row list that reuses its widgets between snapshots.
+//! Roundhouse's own building blocks: metric tiles with sparklines placed by
+//! time, each core's load, and a row list that reuses its widgets between
+//! snapshots. Labels, meters and the panel's header, tabs, notice and
+//! footer are `bar_anchor::widgets`.
 
-use bar_anchor::widgets::Status;
+use bar_anchor::widgets::{label, meter, set_meter, Status};
 use gtk::prelude::*;
 use rh_core::model::Level;
 use std::cell::RefCell;
@@ -15,15 +17,6 @@ pub fn status(level: Level) -> Status {
         Level::HeadsUp => Status::Caution,
         Level::Act => Status::Stop,
     }
-}
-
-pub fn label(text: &str, classes: &[&str]) -> gtk::Label {
-    let l = gtk::Label::new(Some(text));
-    l.set_xalign(0.0);
-    for c in classes {
-        l.add_css_class(c);
-    }
-    l
 }
 
 /// The span a sparkline shows, in seconds: the last minute.
@@ -289,7 +282,7 @@ pub struct Row {
     name: gtk::Label,
     detail: gtk::Label,
     right: gtk::Label,
-    meter: gtk::ProgressBar,
+    meter: gtk::LevelBar,
     last: RefCell<Option<RowData>>,
 }
 
@@ -308,8 +301,7 @@ impl Row {
         top.append(&name);
         top.append(&detail);
         top.append(&right);
-        let meter = gtk::ProgressBar::new();
-        meter.add_css_class("meter");
+        let meter = meter(0.0, false);
         root.append(&top);
         root.append(&meter);
         Row {
@@ -350,7 +342,7 @@ impl Row {
         match d.meter {
             Some(f) => {
                 self.meter.set_visible(true);
-                self.meter.set_fraction(f.clamp(0.0, 1.0));
+                set_meter(&self.meter, f, false);
                 for c in ["go", "caution", "stop", "yield"] {
                     self.meter.remove_css_class(c);
                 }

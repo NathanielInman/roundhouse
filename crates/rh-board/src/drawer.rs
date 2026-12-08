@@ -1,10 +1,11 @@
 //! The drawer: header with the lamp, tabs, and one page per tab.
 
-use crate::widgets::{label, status, Cores, RowData, Rows, Tile};
+use crate::widgets::{status, Cores, RowData, Rows, Tile};
 use bar_anchor::drawer::{Close, Drawer, Opening, Options, Presence, ToggleAction};
+use bar_anchor::keys::{self, Nav, NavKeys, Press};
 use bar_anchor::link::Link;
 use bar_anchor::motion::{stagger, Motion, Spring};
-use bar_anchor::widgets::{set_status, Status};
+use bar_anchor::widgets::{label, Footer, Header, Notice, Status, Tabs, Tone};
 use bar_anchor::Anchor;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
@@ -118,20 +119,17 @@ pub struct Board {
     restyled: Cell<bool>,
     snap: RefCell<Option<Snapshot>>,
     cfg: RefCell<Config>,
-    lamp: gtk::Label,
-    host: gtk::Label,
-    sub: gtk::Label,
-    chip: gtk::Label,
-    notice: gtk::Label,
-    tabs: Vec<(String, gtk::Button)>,
-    built_tabs: Vec<String>,
-    tab: RefCell<String>,
+    header: Header,
+    notice: Notice,
+    tabs: Tabs<&'static str>,
+    built_tabs: Vec<&'static str>,
+    tab: Cell<&'static str>,
     stack: gtk::Stack,
     machine: MachinePage,
     storage: StoragePage,
     network: NetworkPage,
     ports: PortsPage,
-    foot: gtk::Label,
+    footer: Footer,
     /// The public IP is showing.
     ip_shown: Cell<bool>,
     /// The Network tab lists every app, not just the busiest.
@@ -142,6 +140,16 @@ pub struct Board {
 
 /// How long a revealed public IP stays on screen.
 const IP_SHOWN_FOR: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The tab with this name, as `TABS` spells it.
+fn tab_id(name: &str) -> Option<&'static str> {
+    TABS.iter().map(|(id, _)| *id).find(|id| *id == name)
+}
+
+/// The tabs the config asks for, in its order.
+fn tab_order(cfg: &Config) -> Vec<&'static str> {
+    cfg.drawer.tabs.iter().filter_map(|t| tab_id(t)).collect()
+}
 
 fn send_quiet(req: Request) {
     std::thread::spawn(move || {
@@ -564,49 +572,18 @@ impl Board {
     pub fn new(app: &gtk::Application) -> Rc<Board> {
         let (cfg, _) = Config::load();
 
-        // ---- header
-        let lamp = label("\u{25cf}", &["lamp", "go"]);
-        let host = label("", &["brand"]);
-        let sub = label("", &["sub"]);
-        let who = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        who.append(&host);
-        who.append(&sub);
-        who.set_hexpand(true);
-        let chip = label("calm", &["chip", "go"]);
-        chip.set_valign(gtk::Align::Center);
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        header.add_css_class("header");
-        header.append(&lamp);
-        header.append(&who);
-        header.append(&chip);
-
-        // ---- tabs
-        let tabs_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        tabs_box.add_css_class("tabs");
-        tabs_box.set_homogeneous(true);
-        let mut tabs = vec![];
-        let order: Vec<String> = cfg
-            .drawer
-            .tabs
+        // ---- header, tabs and the notice line
+        let header = Header::new("Roundhouse");
+        let order = tab_order(&cfg);
+        let items: Vec<(&'static str, &str)> = order
             .iter()
-            .filter(|t| TABS.iter().any(|(id, _)| id == t))
-            .cloned()
+            .map(|id| {
+                let title = TABS.iter().find(|(i, _)| i == id).map_or(*id, |(_, t)| *t);
+                (*id, title)
+            })
             .collect();
-        for id in &order {
-            let title = TABS
-                .iter()
-                .find(|(i, _)| i == id)
-                .map(|(_, t)| *t)
-                .unwrap_or(id);
-            let b = gtk::Button::with_label(title);
-            b.set_focus_on_click(false);
-            tabs_box.append(&b);
-            tabs.push((id.clone(), b));
-        }
-
-        let notice = label("", &["notice", "error"]);
-        notice.set_wrap(true);
-        notice.set_visible(false);
+        let tabs = Tabs::new(&items, false);
+        let notice = Notice::new();
 
         // ---- machine page
         let verdict = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -786,15 +763,15 @@ impl Board {
         scroller.set_child(Some(&stack));
         scroller.set_vexpand(true);
 
-        let foot = label("", &["footer"]);
+        let footer = Footer::new();
 
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 10);
         panel.add_css_class("panel");
-        panel.append(&header);
-        panel.append(&tabs_box);
-        panel.append(&notice);
+        panel.append(&header.root);
+        panel.append(tabs.widget());
+        panel.append(notice.widget());
         panel.append(&scroller);
-        panel.append(&foot);
+        panel.append(footer.widget());
 
         let shell = Drawer::new(
             app,
@@ -819,7 +796,7 @@ impl Board {
             let _ = rh_core::protocol::request(&Request::BoardVisible { visible });
         }));
 
-        let first = order.first().cloned().unwrap_or_else(|| "machine".into());
+        let first = order.first().copied().unwrap_or("machine");
         let d = Rc::new(Board {
             me: RefCell::new(std::rc::Weak::new()),
             shell,
@@ -827,20 +804,17 @@ impl Board {
             restyled: Cell::new(false),
             snap: RefCell::new(None),
             cfg: RefCell::new(cfg),
-            lamp,
-            host,
-            sub,
-            chip,
+            header,
             notice,
             tabs,
             built_tabs: order,
-            tab: RefCell::new(first),
+            tab: Cell::new(first),
             stack,
             machine,
             storage,
             network,
             ports,
-            foot,
+            footer,
             ip_shown: Cell::new(false),
             apps_all: Cell::new(false),
             ip_reveals: Cell::new(0),
@@ -867,12 +841,11 @@ impl Board {
                 }
             });
         }
-        for (id, b) in &d.tabs {
+        {
             let w = Rc::downgrade(&d);
-            let id = id.clone();
-            b.connect_clicked(move |_| {
+            d.tabs.connect_selected(move |id| {
                 if let Some(d) = w.upgrade() {
-                    d.select(&id);
+                    d.select(id);
                 }
             });
         }
@@ -897,15 +870,13 @@ impl Board {
             send_quiet(Request::Session { on: Some(false) });
         });
         {
-            let keys = gtk::EventControllerKey::new();
             let w = Rc::downgrade(&d);
-            keys.connect_key_pressed(move |_, key, _, _| {
+            keys::attach(d.shell.window(), move |press| {
                 let Some(d) = w.upgrade() else {
                     return glib::Propagation::Proceed;
                 };
-                d.key(key)
+                d.key(press)
             });
-            d.shell.window().add_controller(keys);
         }
         d.select_quiet();
         d
@@ -948,7 +919,7 @@ impl Board {
             Msg::Link(Link::Event(Event::Show { anchor, tab })) => self.show(anchor, tab),
             Msg::Link(Link::Event(Event::Toggle { anchor, tab })) => {
                 // The tab is the view: a toggle for another tab switches.
-                let same = tab.as_ref().is_none_or(|t| *t == *self.tab.borrow());
+                let same = tab.as_ref().is_none_or(|t| *t == self.tab.get());
                 match self.shell.toggle(same) {
                     ToggleAction::Hide => {
                         self.shell.close(Close::Asked);
@@ -979,14 +950,7 @@ impl Board {
                 // drawer, which the daemon starts on the next click. Ignore
                 // broken TOML mid-edit so we never flap `outdated`.
                 if err.is_none() {
-                    let want: Vec<String> = cfg
-                        .drawer
-                        .tabs
-                        .iter()
-                        .filter(|t| TABS.iter().any(|(id, _)| id == t))
-                        .cloned()
-                        .collect();
-                    if want != self.built_tabs {
+                    if tab_order(&cfg) != self.built_tabs {
                         self.outdated.set(true);
                         if !self.shell.is_open() {
                             self.shell.exit(0);
@@ -1000,57 +964,47 @@ impl Board {
         }
     }
 
-    fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
-        if key == gdk::Key::Escape {
-            self.shell.close(Close::Escape);
-            return glib::Propagation::Stop;
-        }
-        let visible: Vec<String> = self
-            .tabs
-            .iter()
-            .filter(|(_, b)| b.is_visible())
-            .map(|(id, _)| id.clone())
-            .collect();
-        if let Some(n) = key.to_unicode().and_then(|c| c.to_digit(10)) {
-            if let Some(id) = visible.get((n as usize).wrapping_sub(1)) {
-                self.select(id);
+    /// The shared keys (Esc, Tab and Shift+Tab, 1-9), then Roundhouse's
+    /// own: the arrows and h and l step through the tabs too.
+    fn key(self: &Rc<Self>, press: Press) -> glib::Propagation {
+        let nav = press.nav(NavKeys {
+            tabs: self.tabs.count(),
+            ..NavKeys::default()
+        });
+        let to = match nav {
+            Some(Nav::Close | Nav::Back) => {
+                self.shell.close(Close::Escape);
                 return glib::Propagation::Stop;
             }
-        }
-        let step: isize = match key {
-            gdk::Key::Tab | gdk::Key::Right | gdk::Key::l => 1,
-            gdk::Key::ISO_Left_Tab | gdk::Key::Left | gdk::Key::h => -1,
-            _ => return glib::Propagation::Proceed,
+            Some(Nav::Tab(i)) => self.tabs.nth(i),
+            Some(Nav::NextTab) => self.tabs.step(1),
+            Some(Nav::PrevTab) => self.tabs.step(-1),
+            Some(Nav::Filter) | None if !press.fresh => return glib::Propagation::Proceed,
+            Some(Nav::Filter) | None => match (press.key, press.letter()) {
+                (gdk::Key::Right, _) => self.tabs.step(1),
+                (gdk::Key::Left, _) => self.tabs.step(-1),
+                (_, Some('l')) if !press.shift() => self.tabs.step(1),
+                (_, Some('h')) if !press.shift() => self.tabs.step(-1),
+                _ => return glib::Propagation::Proceed,
+            },
         };
-        let cur = visible
-            .iter()
-            .position(|t| *t == *self.tab.borrow())
-            .unwrap_or(0) as isize;
-        let n = visible.len() as isize;
-        if n > 0 {
-            let next = ((cur + step) % n + n) % n;
-            self.select(&visible[next as usize]);
+        if let Some(id) = to {
+            self.select(id);
         }
         glib::Propagation::Stop
     }
 
     fn select_quiet(&self) {
-        let tab = self.tab.borrow().clone();
-        for (id, b) in &self.tabs {
-            if *id == tab {
-                b.add_css_class("active");
-            } else {
-                b.remove_css_class("active");
-            }
-        }
-        self.stack.set_visible_child_name(&tab);
+        let tab = self.tab.get();
+        self.tabs.select(tab);
+        self.stack.set_visible_child_name(tab);
     }
 
     fn select(self: &Rc<Self>, id: &str) {
-        if !self.tabs.iter().any(|(t, b)| t == id && b.is_visible()) {
+        let Some(id) = tab_id(id).filter(|id| self.built_tabs.contains(id)) else {
             return;
-        }
-        *self.tab.borrow_mut() = id.to_string();
+        };
+        self.tab.set(id);
         self.select_quiet();
         self.render();
     }
@@ -1058,14 +1012,14 @@ impl Board {
     fn show(self: &Rc<Self>, anchor: Option<Anchor>, tab: Option<String>) {
         let opening = self.shell.open(anchor, |_| {
             self.render();
-            if let Some(t) = tab {
-                if self.tabs.iter().any(|(id, _)| *id == t) {
-                    *self.tab.borrow_mut() = t;
+            if let Some(t) = tab.as_deref().and_then(tab_id) {
+                if self.built_tabs.contains(&t) {
+                    self.tab.set(t);
                     self.select_quiet();
                 }
             }
         });
-        if opening == Opening::Fresh && *self.tab.borrow() == "machine" {
+        if opening == Opening::Fresh && self.tab.get() == "machine" {
             for (i, t) in self.machine.tiles.iter().enumerate() {
                 t.play_in(stagger(i));
             }
@@ -1097,49 +1051,46 @@ impl Board {
     fn render(&self) {
         let snap = self.snap.borrow();
         let Some(s) = snap.as_ref() else {
-            self.host.set_label("Roundhouse");
-            self.sub.set_label("waiting for the daemon");
-            set_status(&self.lamp, Status::Idle);
-            set_status(&self.chip, Status::Idle);
-            self.chip.set_label("offline");
-            self.foot
-                .set_label("These numbers are from before the daemon stopped");
+            self.header.brand.set_label("Roundhouse");
+            self.header.set_sub("waiting for the daemon");
+            self.header.set_tone(Status::Idle, "offline");
+            self.footer
+                .set_text("These numbers are from before the daemon stopped");
             return;
         };
         let cfg = self.cfg.borrow();
 
-        self.host.set_label(&s.host.name.to_uppercase());
+        self.header.brand.set_label(&s.host.name.to_uppercase());
         let kernel = s.host.kernel.split('-').next().unwrap_or(&s.host.kernel);
-        self.sub
-            .set_label(&format!("up {} · linux {kernel}", duration(s.host.uptime)));
-        set_status(&self.lamp, status(s.lamp.level));
-        set_status(&self.chip, status(s.lamp.level));
+        self.header
+            .set_sub(&format!("up {} · linux {kernel}", duration(s.host.uptime)));
         let n = s.lamp.reasons.len();
-        self.chip.set_label(&match s.lamp.level {
+        let chip = match s.lamp.level {
             _ if s.lamp.blind => "unknown".to_string(),
             Level::Calm => "calm".to_string(),
             Level::HeadsUp => format!("{n} heads-up"),
             Level::Act => "needs you".to_string(),
-        });
-        match &s.config_error {
-            Some(e) => {
-                self.notice
-                    .set_label(&format!("Config problem: {}", first_problem(e)));
-                self.notice.set_visible(true);
-            }
-            None => self.notice.set_visible(false),
-        }
+        };
+        self.header.set_tone(status(s.lamp.level), &chip);
+        let problem = s
+            .config_error
+            .as_ref()
+            .map(|e| format!("Config problem: {}", first_problem(e)));
+        self.notice
+            .set_standing(problem.as_deref().map(|p| (p, Tone::Error)));
 
         self.render_machine(s, &cfg);
         self.render_storage(s, &cfg);
         self.render_network(s, &cfg);
         self.ports.rows.set(&port_rows(&s.ports));
-        let n_tabs = self.tabs.iter().filter(|(_, b)| b.is_visible()).count();
-        let mut foot = format!("1-{n_tabs} tabs · Esc close · {}", s.host.os);
+        // The keys, then what the machine runs and what goes unwatched.
+        let mut about = format!("close · {}", s.host.os);
         if !s.lamp.unwatched.is_empty() {
-            foot.push_str(&format!(" · not watched: {}", s.lamp.unwatched.join(", ")));
+            about.push_str(&format!(" · not watched: {}", s.lamp.unwatched.join(", ")));
         }
-        self.foot.set_label(&foot);
+        let tabs = format!("1-{}", self.tabs.count());
+        self.footer
+            .set_hints(&[(tabs.as_str(), "tabs"), ("Esc", about.as_str())]);
     }
 
     fn render_machine(&self, s: &Snapshot, cfg: &Config) {
