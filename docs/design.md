@@ -589,7 +589,9 @@ the drawer to quit and exits.
 
 Machines run different versions, so readers are forgiving: an unknown field
 is ignored, a missing one gets its default, a `level` this build has never
-heard of reads as `heads-up`, and an event it does not know is skipped. What
+heard of reads as `heads-up`, and an event it does not know is skipped (a
+line the drawer cannot read is skipped too, never a reason to drop the
+subscription: `bar_anchor::link`). What
 that cannot cover raises `rh_core::protocol::PROTO`, which a `ping` reply,
 every snapshot event and the view carry as `proto`. A drawer that meets a
 higher one than its own exits and says so in `board.log`; the daemon starts
@@ -626,7 +628,9 @@ a new one), and Linux then shows a running copy's `/proc/self/exe` as
   starts the new daemon. A bar whose daemon is missing starts one at most
   every 10 seconds.
 - The drawer exits on `quit`; the daemon starts the new one on the next
-  click.
+  click. Every way out (`quit`, a newer protocol, new tabs or a new look,
+  SIGTERM or SIGINT) gives the mouse binds back to the compositor first
+  (`bar_anchor::drawer`), or they would outlive the drawer.
 
 `rh restart` does the same by hand: it sends `quit`, waits for that daemon's
 end of the socket to close, and starts a new one in its own session. A

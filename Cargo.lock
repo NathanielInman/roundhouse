@@ -743,7 +743,6 @@ dependencies = [
  "async-channel",
  "bar-anchor",
  "gtk4",
- "gtk4-layer-shell",
  "rh-core",
  "serde_json",
 ]

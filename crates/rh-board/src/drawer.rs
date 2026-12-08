@@ -2,6 +2,7 @@
 
 use crate::widgets::{label, status, Cores, RowData, Rows, Tile};
 use bar_anchor::drawer::{Close, Drawer, Opening, Options, Presence, ToggleAction};
+use bar_anchor::link::Link;
 use bar_anchor::motion::{stagger, Motion, Spring};
 use bar_anchor::widgets::{set_status, Status};
 use bar_anchor::Anchor;
@@ -19,9 +20,9 @@ use std::time::{Duration, Instant};
 pub enum Msg {
     /// Another app's drawer opened: close this one.
     OtherDrawerOpened,
-    Event(Event),
-    /// The daemon went away; what is on screen is no longer news.
-    Disconnected,
+    /// The daemon: back, an event, or gone (what is on screen is no longer
+    /// news).
+    Link(Link<Event>),
     /// The config changed.
     Config,
     /// A stylesheet changed. Styles load once, at startup.
@@ -910,18 +911,25 @@ impl Board {
         d
     }
 
+    /// Leaves on SIGTERM or SIGINT, giving the mouse binds back first.
+    pub fn quit(&self, app: &gtk::Application) {
+        self.shell.quit(app);
+    }
+
     pub fn handle(self: &Rc<Self>, msg: Msg) {
         match msg {
             Msg::OtherDrawerOpened => {
                 self.shell.close(Close::OtherDrawer);
             }
-            Msg::Disconnected => {
+            // The daemon was away, so it does not know the drawer is open.
+            Msg::Link(Link::Up) => self.shell.reconnected(),
+            Msg::Link(Link::Down) => {
                 *self.snap.borrow_mut() = None;
                 if self.shell.is_open() {
                     self.render();
                 }
             }
-            Msg::Event(Event::Snapshot { proto, snapshot }) => {
+            Msg::Link(Link::Event(Event::Snapshot { proto, snapshot })) => {
                 if proto > rh_core::protocol::PROTO {
                     // This drawer is older than the daemon and would misread
                     // it. The daemon starts the installed one on the next
@@ -932,17 +940,13 @@ impl Board {
                     );
                     self.shell.exit(1);
                 }
-                // The daemon was away, so it does not know the drawer is open.
-                if self.snap.borrow().is_none() {
-                    self.shell.reconnected();
-                }
                 *self.snap.borrow_mut() = Some(*snapshot);
                 if self.shell.is_open() {
                     self.render();
                 }
             }
-            Msg::Event(Event::Show { anchor, tab }) => self.show(anchor, tab),
-            Msg::Event(Event::Toggle { anchor, tab }) => {
+            Msg::Link(Link::Event(Event::Show { anchor, tab })) => self.show(anchor, tab),
+            Msg::Link(Link::Event(Event::Toggle { anchor, tab })) => {
                 // The tab is the view: a toggle for another tab switches.
                 let same = tab.as_ref().is_none_or(|t| *t == *self.tab.borrow());
                 match self.shell.toggle(same) {
@@ -953,13 +957,13 @@ impl Board {
                     ToggleAction::Ignore => {}
                 }
             }
-            Msg::Event(Event::Unknown) => {}
-            Msg::Event(Event::Hide) => {
+            Msg::Link(Link::Event(Event::Unknown)) => {}
+            Msg::Link(Link::Event(Event::Hide)) => {
                 self.shell.close(Close::Asked);
             }
             // The daemon is restarting or was upgraded; it starts the new
             // drawer the next time one is asked for.
-            Msg::Event(Event::Quit) => self.shell.exit(0),
+            Msg::Link(Link::Event(Event::Quit)) => self.shell.exit(0),
             Msg::Style => {
                 self.restyled.set(true);
                 if !self.shell.is_open() {
