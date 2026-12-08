@@ -55,18 +55,15 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      # Builds gtk4-layer-shell, which Ubuntu does not package, and points
+      # pkg-config and the loader at it for the steps after.
       - name: Linux libraries
         if: runner.os == 'Linux'
-        run: .github/scripts/gtk4-layer-shell.sh
+        timeout-minutes: 15
+        uses: NathanielInman/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.0
       - name: Build
-        env:
-          PKG_CONFIG_PATH: /usr/local/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig
         run: cargo build --workspace --locked
       - name: Test
-        env:
-          PKG_CONFIG_PATH: /usr/local/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig
         run: cargo test --workspace --locked
       - name: Clippy
-        env:
-          PKG_CONFIG_PATH: /usr/local/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

@@ -21,8 +21,8 @@ for whatever you change.
 `cargo fmt --all -- --check`, `cargo build --workspace --locked`,
 `cargo test --workspace --locked` and
 `cargo clippy --workspace --all-targets --locked -- -D warnings`. The drawer
-needs gtk4-layer-shell; `.github/scripts/gtk4-layer-shell.sh` is how CI gets
-it.
+needs gtk4-layer-shell; CI builds it with bar-anchor's `gtk4-layer-shell`
+action.
 
 Parsers are pure functions over text and are tested against real output
 (`/proc/stat`, mountinfo, waybar JSONC, compositor replies). Add a
@@ -39,8 +39,9 @@ never remove one.
 ## Release
 
 Tag `vX.Y.Z` after bumping `workspace.package.version` (and `Cargo.lock`) in
-a `chore(release)` commit. `.github/workflows/release.yml` builds x86_64 and
-aarch64 tarballs, publishes the release, and renders
+a `chore(release)` commit. `.github/workflows/release.yml` calls the release
+every drawer shares (bar-anchor's `release.yml`), which builds x86_64 and
+aarch64 tarballs and publishes the release; its own `aur` job then renders
 `packaging/aur/PKGBUILD` with `packaging/render.py`, committing it as
 `$GITHUB_ACTOR`, never a bot.
 
@@ -82,8 +83,10 @@ hold it to `checked`. Building is not working: off Linux the collectors are
 empty and the lamp reads `offline`.
 
 - Turn the hook on once per clone: `git config core.hooksPath .githooks`.
-  Before a push it runs `cargo fmt --all -- --check` and clippy (`-D warnings`)
-  for the host and every platform checked (needs
+  It is a verbatim copy of bar-anchor's `tools/pre-push`, shared by every
+  drawer: change it there and copy it here. Before a push it runs
+  `cargo fmt --all --check` and clippy (`-D warnings`) for the host and
+  every platform checked (needs
   `rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin` and, for
   crates with C code, `mingw-w64-gcc`). Fix any failure there rather than
   pushing past it with `--no-verify`.
