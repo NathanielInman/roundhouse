@@ -1,13 +1,11 @@
 //! The drawer: header with the lamp, tabs, and one page per tab.
 
-use crate::anim::{Motion, Spring};
-use crate::stage::Stage;
 use crate::widgets::{label, Cores, RowData, Rows, Tile};
-use bar_anchor::outside::Outside;
+use bar_anchor::drawer::{Close, Drawer, Opening, Options, Presence, ToggleAction};
+use bar_anchor::motion::{stagger, Motion, Spring};
 use bar_anchor::Anchor;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use gtk4_layer_shell::{Edge as LsEdge, Layer, LayerShell};
 use rh_core::config::{first_problem, Config};
 use rh_core::model::{DiskKind, Level, Snapshot, TempLimit};
 use rh_core::protocol::{Event, Request};
@@ -100,15 +98,11 @@ struct NetworkPage {
     apps_more: gtk::Button,
 }
 
-pub struct Drawer {
+pub struct Board {
     /// Itself, for handlers created while rendering.
-    me: RefCell<std::rc::Weak<Drawer>>,
-    window: gtk::ApplicationWindow,
-    /// Closes the drawer on an outside press, which still lands.
-    outside: Rc<Outside>,
-    stage: Stage,
-    spring: Spring,
-    visible: Cell<bool>,
+    me: RefCell<std::rc::Weak<Board>>,
+    /// The window, its placement and motion, and the click-outside watch.
+    shell: Rc<Drawer>,
     /// The config asks for other tabs than these; exit once hidden.
     outdated: Cell<bool>,
     snap: RefCell<Option<Snapshot>>,
@@ -142,14 +136,6 @@ fn send_quiet(req: Request) {
     std::thread::spawn(move || {
         let _ = rh_core::protocol::request(&req);
     });
-}
-
-fn find_monitor(name: &str) -> Option<gdk::Monitor> {
-    let display = gdk::Display::default()?;
-    let list = display.monitors();
-    (0..list.n_items())
-        .filter_map(|i| list.item(i).and_downcast::<gdk::Monitor>())
-        .find(|m| m.connector().is_some_and(|c| c == name))
 }
 
 fn card(title: &str, aside: &str) -> gtk::Box {
@@ -563,20 +549,9 @@ fn tilde(p: &str) -> String {
     }
 }
 
-impl Drawer {
-    pub fn new(app: &gtk::Application) -> Rc<Drawer> {
+impl Board {
+    pub fn new(app: &gtk::Application) -> Rc<Board> {
         let (cfg, _) = Config::load();
-        let window = gtk::ApplicationWindow::new(app);
-        window.add_css_class("roundhouse");
-        window.set_decorated(false);
-        window.set_title(Some("Roundhouse"));
-        window.init_layer_shell();
-        window.set_layer(Layer::Overlay);
-        window.set_namespace(Some("roundhouse"));
-        for e in [LsEdge::Top, LsEdge::Bottom, LsEdge::Left, LsEdge::Right] {
-            window.set_anchor(e, true);
-        }
-        window.set_exclusive_zone(0);
 
         // ---- header
         let lamp = label("\u{25cf}", &["lamp", "calm"]);
@@ -657,7 +632,7 @@ impl Drawer {
         grid.set_column_homogeneous(true);
         let mut tiles = vec![];
         for (i, t) in [&cpu, &gpu, &mem, &psi].iter().enumerate() {
-            let s = Spring::new(&t.root, Motion::TILE);
+            let s = Spring::new(&t.root, Motion::ROW);
             grid.attach(&s, (i % 2) as i32, (i / 2) as i32, 1, 1);
             tiles.push(s);
         }
@@ -666,7 +641,7 @@ impl Drawer {
         talkers.set_ellipsize(gtk::pango::EllipsizeMode::End);
         talkers.set_tooltip_text(Some("By TCP connection; the Network tab has every app"));
         net.root.append(&talkers);
-        let s = Spring::new(&net.root, Motion::TILE);
+        let s = Spring::new(&net.root, Motion::ROW);
         grid.attach(&s, 0, 2, 2, 1);
         tiles.push(s);
         let cpu_card = card("CPU BY APP", "CORES");
@@ -809,24 +784,27 @@ impl Drawer {
         panel.append(&scroller);
         panel.append(&foot);
 
-        let spring = Spring::new(&panel, Motion::PANEL);
-        let stage = Stage::new(
-            &spring,
-            cfg.drawer.width,
-            cfg.drawer.max_height,
-            cfg.drawer.gap,
+        let shell = Drawer::new(
+            app,
+            &panel,
+            Options {
+                width: cfg.drawer.width,
+                max_height: cfg.drawer.max_height,
+                gap: cfg.drawer.gap,
+                ..Options::new("roundhouse", "Roundhouse")
+            },
         );
-        window.set_child(Some(&stage));
+        shell.window().add_css_class("roundhouse");
+        // The daemon samples faster and collects more while the drawer is
+        // open.
+        shell.set_presence(Presence::new(|visible| {
+            let _ = rh_core::protocol::request(&Request::BoardVisible { visible });
+        }));
 
         let first = order.first().cloned().unwrap_or_else(|| "machine".into());
-        let outside = Outside::new(&window, "roundhouse");
-        let d = Rc::new(Drawer {
+        let d = Rc::new(Board {
             me: RefCell::new(std::rc::Weak::new()),
-            window,
-            outside,
-            stage,
-            spring,
-            visible: Cell::new(false),
+            shell,
             outdated: Cell::new(false),
             snap: RefCell::new(None),
             cfg: RefCell::new(cfg),
@@ -851,23 +829,22 @@ impl Drawer {
 
         *d.me.borrow_mut() = Rc::downgrade(&d);
         {
+            // What one open shows, the next starts without.
             let w = Rc::downgrade(&d);
-            d.stage.connect_outside(move || {
+            d.shell.on_close(move |_| {
                 if let Some(d) = w.upgrade() {
-                    d.hide();
+                    d.ip_shown.set(false);
+                    d.machine.reason_order.borrow_mut().clear();
                 }
             });
+            // Other tabs make another drawer; the daemon starts it on the
+            // next click.
             let w = Rc::downgrade(&d);
-            d.outside.connect(move || {
+            d.shell.on_hidden(move || {
                 if let Some(d) = w.upgrade() {
-                    d.hide();
-                }
-            });
-            let w = Rc::downgrade(&d);
-            d.stage.connect_placed(move |(x, y)| {
-                if let Some(d) = w.upgrade() {
-                    d.spring.set_origin(x, y);
-                    d.outside.placed(d.stage.rect());
+                    if d.outdated.get() {
+                        d.shell.exit(0);
+                    }
                 }
             });
         }
@@ -909,7 +886,7 @@ impl Drawer {
                 };
                 d.key(key)
             });
-            d.window.add_controller(keys);
+            d.shell.window().add_controller(keys);
         }
         d.select_quiet();
         d
@@ -917,10 +894,12 @@ impl Drawer {
 
     pub fn handle(self: &Rc<Self>, msg: Msg) {
         match msg {
-            Msg::OtherDrawerOpened => self.hide(),
+            Msg::OtherDrawerOpened => {
+                self.shell.close(Close::OtherDrawer);
+            }
             Msg::Disconnected => {
                 *self.snap.borrow_mut() = None;
-                if self.visible.get() {
+                if self.shell.is_open() {
                     self.render();
                 }
             }
@@ -933,40 +912,40 @@ impl Drawer {
                         "rh-board: the daemon speaks protocol {proto}, this drawer {}; install the matching rh-board",
                         rh_core::protocol::PROTO
                     );
-                    self.outside.shutdown();
-                    std::process::exit(1);
+                    self.shell.exit(1);
                 }
                 // The daemon was away, so it does not know the drawer is open.
-                if self.snap.borrow().is_none() && self.visible.get() {
-                    send_quiet(Request::BoardVisible { visible: true });
+                if self.snap.borrow().is_none() {
+                    self.shell.reconnected();
                 }
                 *self.snap.borrow_mut() = Some(*snapshot);
-                if self.visible.get() {
+                if self.shell.is_open() {
                     self.render();
                 }
             }
             Msg::Event(Event::Show { anchor, tab }) => self.show(anchor, tab),
             Msg::Event(Event::Toggle { anchor, tab }) => {
+                // The tab is the view: a toggle for another tab switches.
                 let same = tab.as_ref().is_none_or(|t| *t == *self.tab.borrow());
-                if self.visible.get() && same {
-                    self.hide();
-                } else if !(self.outside.swallow_toggle() && same) {
-                    self.show(anchor, tab);
+                match self.shell.toggle(same) {
+                    ToggleAction::Hide => {
+                        self.shell.close(Close::Asked);
+                    }
+                    ToggleAction::Open | ToggleAction::Switch => self.show(anchor, tab),
+                    ToggleAction::Ignore => {}
                 }
             }
             Msg::Event(Event::Unknown) => {}
-            Msg::Event(Event::Hide) => self.hide(),
+            Msg::Event(Event::Hide) => {
+                self.shell.close(Close::Asked);
+            }
             // The daemon is restarting or was upgraded; it starts the new
             // drawer the next time one is asked for.
-            Msg::Event(Event::Quit) => {
-                // Its mouse binds would stay in the compositor.
-                self.outside.shutdown();
-                std::process::exit(0)
-            }
+            Msg::Event(Event::Quit) => self.shell.exit(0),
             Msg::Restyle => {
                 crate::linux::apply_styles();
                 let (cfg, err) = Config::load_over(&self.cfg.borrow());
-                self.stage
+                self.shell
                     .set_geometry(cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
                 // The tabs are built once: a drawer with other tabs is a new
                 // drawer, which the daemon starts on the next click. Ignore
@@ -981,9 +960,8 @@ impl Drawer {
                         .collect();
                     if want != self.built_tabs {
                         self.outdated.set(true);
-                        if !self.visible.get() {
-                            self.outside.shutdown();
-                            std::process::exit(0);
+                        if !self.shell.is_open() {
+                            self.shell.exit(0);
                         }
                     } else {
                         self.outdated.set(false);
@@ -996,7 +974,7 @@ impl Drawer {
 
     fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
         if key == gdk::Key::Escape {
-            self.hide();
+            self.shell.close(Close::Escape);
             return glib::Propagation::Stop;
         }
         let visible: Vec<String> = self
@@ -1050,32 +1028,19 @@ impl Drawer {
     }
 
     fn show(self: &Rc<Self>, anchor: Option<Anchor>, tab: Option<String>) {
-        self.outside.opened();
-        if let Some(name) = anchor.as_ref().and_then(|a| a.monitor.clone()) {
-            if let Some(m) = find_monitor(&name) {
-                self.window.set_monitor(Some(&m));
-            }
-        }
-        self.stage.set_anchor(anchor);
-        let was_visible = self.visible.replace(true);
-        self.render();
-        if let Some(t) = tab {
-            if self.tabs.iter().any(|(id, _)| *id == t) {
-                *self.tab.borrow_mut() = t;
-                self.select_quiet();
-            }
-        }
-        self.window.set_visible(true);
-        self.window.present();
-        if !was_visible {
-            bar_anchor::drawers::opened("roundhouse");
-            self.spring.play_in(0);
-            if *self.tab.borrow() == "machine" {
-                for (i, t) in self.machine.tiles.iter().enumerate() {
-                    t.play_in(90 + i as u32 * 45);
+        let opening = self.shell.open(anchor, |_| {
+            self.render();
+            if let Some(t) = tab {
+                if self.tabs.iter().any(|(id, _)| *id == t) {
+                    *self.tab.borrow_mut() = t;
+                    self.select_quiet();
                 }
             }
-            send_quiet(Request::BoardVisible { visible: true });
+        });
+        if opening == Opening::Fresh && *self.tab.borrow() == "machine" {
+            for (i, t) in self.machine.tiles.iter().enumerate() {
+                t.play_in(stagger(i));
+            }
         }
     }
 
@@ -1097,28 +1062,6 @@ impl Drawer {
             });
         }
         self.render();
-    }
-
-    fn hide(self: &Rc<Self>) {
-        if !self.visible.replace(false) {
-            return;
-        }
-        self.outside.closing();
-        self.ip_shown.set(false);
-        self.machine.reason_order.borrow_mut().clear();
-        let w = Rc::downgrade(self);
-        self.spring.play_out(move || {
-            if let Some(d) = w.upgrade() {
-                if !d.visible.get() {
-                    d.window.set_visible(false);
-                    if d.outdated.get() {
-                        d.outside.shutdown();
-                        std::process::exit(0);
-                    }
-                }
-            }
-        });
-        send_quiet(Request::BoardVisible { visible: false });
     }
 
     // ------------------------------------------------------------- render
@@ -1662,7 +1605,7 @@ fn apply_ack_style(row: &gtk::Box, btn: &gtk::Button, acked: bool) {
 }
 
 fn build_reason_row(
-    me: std::rc::Weak<Drawer>,
+    me: std::rc::Weak<Board>,
     r: &rh_core::model::Reason,
     acked: bool,
 ) -> ReasonRow {

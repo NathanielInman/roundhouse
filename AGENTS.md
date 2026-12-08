@@ -12,8 +12,9 @@ for whatever you change.
 - `rh-core`: collectors (`collect/`), the snapshot model, lamp rules, config,
   the socket protocol and the waybar reader. No UI.
 - `rh`: the daemon, CLI and waybar module (one binary, `rh`).
-- `rh-board`: the Linux GTK4 layer-shell drawer. `anim.rs` and `stage.rs`
-  came from Switchyard's board.
+- `rh-board`: the Linux GTK4 layer-shell drawer. The window, its placement
+  and its open motion are `bar_anchor::drawer`, shared with the other
+  drawers; the pages and their widgets are Roundhouse's own.
 
 ## Build and test
 

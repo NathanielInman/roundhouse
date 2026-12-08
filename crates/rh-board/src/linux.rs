@@ -1,7 +1,7 @@
 //! Startup: styles, the daemon subscription, and file watches that restyle
 //! the drawer when the bar's stylesheet or Roundhouse's config changes.
 
-use crate::drawer::{Drawer, Msg};
+use crate::drawer::{Board, Msg};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use rh_core::config::Config;
@@ -132,7 +132,7 @@ pub fn main() -> glib::ExitCode {
             .inspect_err(|e| eprintln!("rh-board: {e}"))
             .ok()
         };
-        let drawer = Drawer::new(app);
+        let drawer = Board::new(app);
         for path in [
             rh_core::waybar::style_path(),
             rh_core::paths::style_file(),
