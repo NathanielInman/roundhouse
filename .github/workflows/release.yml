@@ -10,7 +10,8 @@ permissions:
 jobs:
   # Checks the tag against the workspace version, builds x86_64 and aarch64
   # tarballs (rh, rh-board, roundhouse.service, README.md, LICENSE), writes
-  # SHA256SUMS and publishes the release: the release every drawer shares.
+  # SHA256SUMS and publishes the release with docs/releases/<version>.md as
+  # its notes: the release every drawer shares.
   release:
     uses: NathanielInman/bar-anchor/.github/workflows/release.yml@v0.4.1
     permissions:
@@ -21,6 +22,7 @@ jobs:
       build-args: -p rh -p rh-board
       # The user unit, run from ~/.local/bin.
       package-script: sed 's|@BINDIR@|%h/.local/bin|' packaging/systemd/roundhouse.service > "$DIST/roundhouse.service"
+      notes-file: docs/releases/{version}.md
 
   aur:
     needs: release

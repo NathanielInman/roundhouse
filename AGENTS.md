@@ -38,10 +38,13 @@ never remove one.
 
 ## Release
 
-Tag `vX.Y.Z` after bumping `workspace.package.version` (and `Cargo.lock`) in
-a `chore(release)` commit. `.github/workflows/release.yml` calls the release
-every drawer shares (bar-anchor's `release.yml`), which builds x86_64 and
-aarch64 tarballs and publishes the release; its own `aur` job then renders
+Tag `vX.Y.Z` after bumping `workspace.package.version` (and `Cargo.lock`) and
+the README's version badge and line in a `chore(release)` commit that also
+adds the release notes, `docs/releases/X.Y.Z.md`, in plain words for the
+user. `.github/workflows/release.yml` calls the release every drawer shares
+(bar-anchor's `release.yml`), which builds x86_64 and aarch64 tarballs and
+publishes the release with those notes (it fails without the file); its own
+`aur` job then renders
 `packaging/aur/PKGBUILD` with `packaging/render.py`, committing it as
 `$GITHUB_ACTOR`, never a bot.
 
