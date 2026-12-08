@@ -12,7 +12,7 @@ jobs:
   # tarballs (rh, rh-board, roundhouse.service, README.md, LICENSE), writes
   # SHA256SUMS and publishes the release: the release every drawer shares.
   release:
-    uses: NathanielInman/bar-anchor/.github/workflows/release.yml@v0.4.0
+    uses: NathanielInman/bar-anchor/.github/workflows/release.yml@v0.4.1
     permissions:
       contents: write
     with:
