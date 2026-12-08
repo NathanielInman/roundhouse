@@ -467,11 +467,10 @@ nothing.
 
 Layers, lowest first: the shared tokens and base stylesheet, Roundhouse's
 `style.css`, `~/.config/bar-anchor/style.css` (every drawer), then
-`~/.config/roundhouse/style.css`. Styles load when the drawer starts. The
-drawer watches both user stylesheets and the config: a stylesheet change has
-it exit once hidden, and so does a change of `drawer.tabs`, for the next
-click to start one with the new look or tabs. Other config changes (the
-font, the panel's size) apply at once.
+`~/.config/roundhouse/style.css`. Both user stylesheets reload when they
+change, open or not. The drawer watches the config too: a change of
+`drawer.tabs` has it exit once hidden, for the next click to start one with
+the new tabs; other changes (the font, the panel's size) apply at once.
 
 ## Other machines
 

@@ -62,11 +62,8 @@
 .row .right.stop { color: @ba_stop; }
 .row.dim { opacity: 0.4; transition: opacity 400ms ease; }
 
-/* A row's meter is the shared one (levelbar.meter), drawn thinner. The GTK
-   theme pads a level bar's block and gives it a least width, which would
-   make it a tall pill and show 1% as much as 7%. */
-.row levelbar.meter trough { min-height: 4px; }
-.row levelbar.meter block { min-height: 4px; min-width: 0; padding: 0; margin: 0; }
+/* A row's meter is the shared one (levelbar.meter), drawn thinner. */
+.row levelbar.meter trough, .row levelbar.meter block { min-height: 4px; }
 /* Work at idle weight or nice: real use that steps aside for you. */
 levelbar.meter.yield block.filled {
   background-color: alpha(@ba_accent, 0.3);

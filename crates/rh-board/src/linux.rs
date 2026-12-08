@@ -1,5 +1,5 @@
-//! Startup: the daemon subscription, and watches on the config and the
-//! stylesheets.
+//! Startup: the daemon subscription, and a watch on the config. The
+//! stylesheets reload themselves (`bar_anchor::look`).
 
 use crate::drawer::{Board, Msg};
 use bar_anchor::{boot, link};
@@ -41,23 +41,13 @@ pub fn main() -> glib::ExitCode {
                 let _ = tx.send_blocking(Msg::Config);
             })
         };
-        let styles = {
-            let tx = tx.clone();
-            let files = [
-                Some(rh_core::paths::style_file()),
-                bar_anchor::look::shared_style_file(),
-            ];
-            boot::watch_files(files.into_iter().flatten(), move || {
-                let _ = tx.send_blocking(Msg::Style);
-            })
-        };
         link::follow(
             "rh-board",
             subscribe,
             |line| serde_json::from_str::<Event>(line).ok(),
             move |l| tx.send_blocking(Msg::Link(l)).is_ok(),
         );
-        boot::run_loop(rx, (drawers, config, styles), move |msg| board.handle(msg));
+        boot::run_loop(rx, (drawers, config), move |msg| board.handle(msg));
     });
     app.run_with_args::<&str>(&[])
 }

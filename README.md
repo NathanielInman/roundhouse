@@ -230,8 +230,7 @@ The drawer's look is shared with the other bar drawers.
 redefining one of the `@define-color ba_*` tokens (`ba_accent`, `ba_go`,
 `ba_caution`, `ba_stop` and the rest) recolors everything that uses it.
 Roundhouse's own widgets are in [style.css](crates/rh-board/src/style.css).
-A drawer that is closed when either file changes restarts with the new
-look on the next click; an open one, once it closes.
+An edit to either file shows at once, even with the drawer open.
 
 ## When something does not work
 

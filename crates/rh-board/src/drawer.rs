@@ -26,8 +26,6 @@ pub enum Msg {
     Link(Link<Event>),
     /// The config changed.
     Config,
-    /// A stylesheet changed. Styles load once, at startup.
-    Style,
 }
 
 /// Roundhouse's own widgets; the shared look (`bar_anchor::look`) styles the
@@ -114,9 +112,6 @@ pub struct Board {
     shell: Rc<Drawer>,
     /// The config asks for other tabs than these; exit once hidden.
     outdated: Cell<bool>,
-    /// A stylesheet changed since this drawer loaded it; exit once hidden,
-    /// so the next click starts a drawer with the new look.
-    restyled: Cell<bool>,
     snap: RefCell<Option<Snapshot>>,
     cfg: RefCell<Config>,
     header: Header,
@@ -801,7 +796,6 @@ impl Board {
             me: RefCell::new(std::rc::Weak::new()),
             shell,
             outdated: Cell::new(false),
-            restyled: Cell::new(false),
             snap: RefCell::new(None),
             cfg: RefCell::new(cfg),
             header,
@@ -830,12 +824,12 @@ impl Board {
                     d.machine.reason_order.borrow_mut().clear();
                 }
             });
-            // Other tabs or another look make another drawer; the daemon
-            // starts it on the next click.
+            // Other tabs make another drawer; the daemon starts it on the
+            // next click.
             let w = Rc::downgrade(&d);
             d.shell.on_hidden(move || {
                 if let Some(d) = w.upgrade() {
-                    if d.outdated.get() || d.restyled.get() {
+                    if d.outdated.get() {
                         d.shell.exit(0);
                     }
                 }
@@ -935,12 +929,6 @@ impl Board {
             // The daemon is restarting or was upgraded; it starts the new
             // drawer the next time one is asked for.
             Msg::Link(Link::Event(Event::Quit)) => self.shell.exit(0),
-            Msg::Style => {
-                self.restyled.set(true);
-                if !self.shell.is_open() {
-                    self.shell.exit(0);
-                }
-            }
             Msg::Config => {
                 let (cfg, err) = Config::load_over(&self.cfg.borrow());
                 bar_anchor::look::set_font(cfg.theme.font.as_deref());
