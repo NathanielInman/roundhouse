@@ -1,6 +1,6 @@
 pkgbase = roundhouse
 	pkgdesc = One lamp in your bar; the whole machine slides out of it
-	pkgver = 0.5.1
+	pkgver = 0.6.0
 	pkgrel = 1
 	url = https://github.com/NathanielInman/roundhouse
 	arch = x86_64
@@ -15,7 +15,7 @@ pkgbase = roundhouse
 	optdepends = nvidia-utils: NVIDIA GPU readings through NVML
 	optdepends = pipewire: quantum, DSP load and dropouts on the Machine tab
 	optdepends = waybar: the bar the lamp lives in
-	source = roundhouse-0.5.1.tar.gz::https://github.com/NathanielInman/roundhouse/archive/v0.5.1.tar.gz
-	sha256sums = ebb11c6cb0703d0231378be3178e71e9dbd94a1ae7ed44fcff986442b4991791
+	source = roundhouse-0.6.0.tar.gz::https://github.com/NathanielInman/roundhouse/archive/v0.6.0.tar.gz
+	sha256sums = d6b2af60511cef880cdfa0c265ce34d93bbd069664266cd102f36c9f22345de1
 
 pkgname = roundhouse
